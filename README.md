@@ -41,12 +41,15 @@ Open the config menu using [Mod Menu](https://modrinth.com/mod/modmenu) on Fabri
 
 ![Immersive Panoramas Config Screen](https://cdn.modrinth.com/data/cached_images/18340d889903a6c62170df76e90cd67b35f3677c.png)
 
-| Setting                 | Description                                                                                                     |
-| :---------------------- | :-------------------------------------------------------------------------------------------------------------- |
-| **Enable Panoramas**    | Turn panorama captures on or off.                                                                               |
-| **Resolution**          | Choose Auto or a fixed resolution for each of the six faces. Hover over the setting for its GPU cost.           |
-| **List Mode**           | Switch between Allow List (only capture listed worlds) or Block List (capture everywhere except listed worlds). |
-| **World & Server List** | Select which singleplayer worlds or servers to include or skip.                                                 |
+| Setting                 | Description                                                                                                          |
+| :---------------------- | :------------------------------------------------------------------------------------------------------------------- |
+| **Mod**                 | Master toggle to turn custom panoramas on or off.                                                                    |
+| **Align View**          | Aligns your player yaw and pitch when joining a world to match the captured panorama's view angle.                   |
+| **Resolution**          | Choose Auto or a fixed resolution for each of the six faces. Hover over the setting for its GPU cost.                |
+| **Singleplayer**        | Toggle panorama capture when leaving singleplayer worlds.                                                            |
+| **Multiplayer**         | Toggle panorama capture when disconnecting from multiplayer servers.                                                 |
+| **Mode**                | Switch between Block List (skip checked entries) and Allow List (only capture checked entries).                      |
+| **World & Server List** | Select which singleplayer worlds or servers to include or skip.                                                      |
 
 #### Capture resolution
 

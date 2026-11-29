@@ -15,10 +15,8 @@
     "client.CubeMapMixin",
     "client.IrisExclusiveUniformsMixin",
     "client.IrisProgramSourceMixin",
-    "client.IrisShadowRendererMixin",
-    "client.ShowMyWorldPanoramaMixin",
+    "client.LevelExtractorMixin",
     "client.PanoramaAccessor",
-    "client.ScreenMixin",
     "client.ClientPacketListenerMixin"
   ],
   "injectors": {

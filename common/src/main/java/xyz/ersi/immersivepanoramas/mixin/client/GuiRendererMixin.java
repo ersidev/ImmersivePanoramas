@@ -20,9 +20,7 @@ public class GuiRendererMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/CubeMap;render(FF)V")
     )
     private void wrapPanoramaRender(CubeMap cubeMap, float rotX, float rotY, Operation<Void> original) {
-        if (ModConfig.getInstance().enabled && CustomPanoramaManager.hasCustomPanorama()) {
-            CustomPanoramaManager.render(CustomPanoramaManager.getSavedPitch(), rotY);
-        } else {
+        if (!ModConfig.getInstance().isEffectivelyEnabled() || !CustomPanoramaManager.tryRender(rotY)) {
             original.call(cubeMap, rotX, rotY);
         }
     }

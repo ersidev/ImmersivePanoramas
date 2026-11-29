@@ -17,13 +17,27 @@ import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerList;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.LevelSummary;
 import xyz.ersi.immersivepanoramas.client.ModLogger;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 public class ConfigScreen extends Screen {
+    private static final Component TITLE = Component.translatable("immersivepanoramas.config.title");
+    private static final Component HINT_BLOCK_LIST = Component.translatable("immersivepanoramas.config.hint.block_list");
+    private static final Component HINT_ALLOW_LIST = Component.translatable("immersivepanoramas.config.hint.allow_list");
+    private static final Component LOADING_LIST_TEXT = Component.translatable("immersivepanoramas.config.list.loading");
+    private static final Component EMPTY_LIST_TEXT = Component.translatable("immersivepanoramas.config.list.empty");
+    private static final Component STATUS_BLOCKED = Component.translatable("immersivepanoramas.config.status.blocked").withStyle(ChatFormatting.RED);
+    private static final Component STATUS_ALLOWED = Component.translatable("immersivepanoramas.config.status.allowed").withStyle(ChatFormatting.GREEN);
+
     private static final int CONTENT_WIDTH = 310;
     private static final int TOTAL_HEIGHT = 280;
     private static final int MAX_LIST_HEIGHT = 112;
@@ -33,19 +47,24 @@ public class ConfigScreen extends Screen {
     private final ModConfig config;
     private FilterSelectionList list;
     private CycleButton<ModConfig.FilterMode> modeButton;
+    private List<FilterTarget> cachedTargets;
+    private boolean loadingTargets;
+    private boolean closed;
 
     private int startY;
     private int titleY;
     private int hintY;
 
     public ConfigScreen(Screen parent) {
-        super(Component.literal("Immersive Panoramas Settings"));
+        super(TITLE);
         this.parent = parent;
         this.config = ModConfig.getInstance();
     }
 
     @Override
     protected void init() {
+        this.closed = false;
+
         int halfWidth = 150;
         int gap = 10;
         int leftX = (this.width - CONTENT_WIDTH) / 2;
@@ -62,16 +81,25 @@ public class ConfigScreen extends Screen {
         int listHeight = Math.clamp(this.height - listY - 44, LIST_ROW_HEIGHT, MAX_LIST_HEIGHT);
         int doneY = listY + listHeight + 12;
 
+        boolean disabledByConflict = ModConfig.isDisabledByConflict();
         CycleButton<Boolean> modBtn = CycleButton.booleanBuilder(
                 Component.translatable("options.on").withStyle(ChatFormatting.GREEN),
                 Component.translatable("options.off").withStyle(ChatFormatting.RED),
-                this.config.enabled
+                !disabledByConflict && this.config.enabled
             )
-            .create(leftX, modY, halfWidth, 20, Component.literal("Mod"), (btn, val) -> {
+            .create(leftX, modY, halfWidth, 20, Component.translatable("immersivepanoramas.config.option.mod"), (btn, val) -> {
                 this.config.enabled = val;
                 this.config.save();
             });
-        modBtn.setTooltip(Tooltip.create(Component.literal("Master toggle for Immersive Panoramas.\nWhen OFF, default vanilla panoramas are used.")));
+        if (disabledByConflict) {
+            modBtn.active = false;
+            modBtn.setTooltip(Tooltip.create(Component.translatable(
+                "immersivepanoramas.config.option.mod.tooltip.conflict",
+                ModConfig.getConflictingModName()
+            )));
+        } else {
+            modBtn.setTooltip(Tooltip.create(Component.translatable("immersivepanoramas.config.option.mod.tooltip")));
+        }
         this.addRenderableWidget(modBtn);
 
         CycleButton<Boolean> alignBtn = CycleButton.booleanBuilder(
@@ -79,28 +107,27 @@ public class ConfigScreen extends Screen {
                 Component.translatable("options.off").withStyle(ChatFormatting.RED),
                 this.config.alignPlayerRotation
             )
-            .create(rightX, modY, halfWidth, 20, Component.literal("Align View"), (btn, val) -> {
+            .create(rightX, modY, halfWidth, 20, Component.translatable("immersivepanoramas.config.option.align_view"), (btn, val) -> {
                 this.config.alignPlayerRotation = val;
                 this.config.save();
             });
-        alignBtn.setTooltip(Tooltip.create(Component.literal("Aligns player yaw and pitch when joining a world\nto match the captured panorama's view angle.")));
+        alignBtn.setTooltip(Tooltip.create(Component.translatable("immersivepanoramas.config.option.align_view.tooltip")));
         this.addRenderableWidget(alignBtn);
 
         CycleButton<ModConfig.CaptureResolution> resolutionBtn = CycleButton.<ModConfig.CaptureResolution>builder(
-                resolution -> Component.literal(resolution == ModConfig.CaptureResolution.AUTO
-                    ? "Auto" : resolution.getFaceSize() + " px"),
+                resolution -> resolution == ModConfig.CaptureResolution.AUTO
+                    ? Component.translatable("immersivepanoramas.config.option.resolution.auto")
+                    : Component.translatable("immersivepanoramas.config.option.resolution.px", resolution.getFaceSize()),
                 () -> this.config.captureResolution
             )
             .withValues(ModConfig.CaptureResolution.values())
-            .withTooltip(resolution -> Tooltip.create(Component.literal(switch (resolution) {
-                case AUTO -> "Picks 1024–1536 px per face based on screen height and field of view.\n"
-                    + "Uses 24–54 MiB for GPU readback. Larger captures take longer, especially with shaders.";
-                case STANDARD -> "1024 × 1024 per face. Lowest GPU cost and 24 MiB for readback.";
-                case HIGH -> "1536 × 1536 per face. Renders 2.25× as many pixels as 1024 px and uses 54 MiB for GPU readback.";
-                case ULTRA -> "2048 × 2048 per face. Renders 4× as many pixels as 1024 px and uses 96 MiB for GPU readback.\n"
-                    + "Can noticeably slow exits with shaders.";
+            .withTooltip(resolution -> Tooltip.create(Component.translatable(switch (resolution) {
+                case AUTO -> "immersivepanoramas.config.option.resolution.tooltip.auto";
+                case STANDARD -> "immersivepanoramas.config.option.resolution.tooltip.standard";
+                case HIGH -> "immersivepanoramas.config.option.resolution.tooltip.high";
+                case ULTRA -> "immersivepanoramas.config.option.resolution.tooltip.ultra";
             })))
-            .create(leftX, resolutionY, CONTENT_WIDTH, 20, Component.literal("Resolution"), (btn, val) -> {
+            .create(leftX, resolutionY, CONTENT_WIDTH, 20, Component.translatable("immersivepanoramas.config.option.resolution"), (btn, val) -> {
                 this.config.captureResolution = val;
                 this.config.save();
             });
@@ -111,11 +138,11 @@ public class ConfigScreen extends Screen {
                 Component.translatable("options.off").withStyle(ChatFormatting.RED),
                 this.config.enableSingleplayer
             )
-            .create(leftX, captureTogglesY, halfWidth, 20, Component.literal("Singleplayer"), (btn, val) -> {
+            .create(leftX, captureTogglesY, halfWidth, 20, Component.translatable("immersivepanoramas.config.option.singleplayer"), (btn, val) -> {
                 this.config.enableSingleplayer = val;
                 this.config.save();
             });
-        spBtn.setTooltip(Tooltip.create(Component.literal("Capture custom panoramas when leaving singleplayer worlds.")));
+        spBtn.setTooltip(Tooltip.create(Component.translatable("immersivepanoramas.config.option.singleplayer.tooltip")));
         this.addRenderableWidget(spBtn);
 
         CycleButton<Boolean> mpBtn = CycleButton.booleanBuilder(
@@ -123,26 +150,26 @@ public class ConfigScreen extends Screen {
                 Component.translatable("options.off").withStyle(ChatFormatting.RED),
                 this.config.enableMultiplayer
             )
-            .create(rightX, captureTogglesY, halfWidth, 20, Component.literal("Multiplayer"), (btn, val) -> {
+            .create(rightX, captureTogglesY, halfWidth, 20, Component.translatable("immersivepanoramas.config.option.multiplayer"), (btn, val) -> {
                 this.config.enableMultiplayer = val;
                 this.config.save();
             });
-        mpBtn.setTooltip(Tooltip.create(Component.literal("Capture custom panoramas when disconnecting from multiplayer servers.")));
+        mpBtn.setTooltip(Tooltip.create(Component.translatable("immersivepanoramas.config.option.multiplayer.tooltip")));
         this.addRenderableWidget(mpBtn);
 
         this.modeButton = CycleButton.<ModConfig.FilterMode>builder(
                 mode -> switch (mode) {
-                    case ALLOW_LIST -> Component.literal(mode.getDisplayName()).withStyle(ChatFormatting.GREEN);
-                    case BLOCK_LIST -> Component.literal(mode.getDisplayName()).withStyle(ChatFormatting.RED);
+                    case ALLOW_LIST -> Component.translatable(mode.getTranslationKey()).withStyle(ChatFormatting.GREEN);
+                    case BLOCK_LIST -> Component.translatable(mode.getTranslationKey()).withStyle(ChatFormatting.RED);
                 },
                 () -> this.config.filterMode
             )
             .withValues(ModConfig.FilterMode.values())
-            .withTooltip(mode -> Tooltip.create(switch (mode) {
-                case BLOCK_LIST -> Component.literal("Block List:\nChecked worlds and servers will be excluded from panorama capture.");
-                case ALLOW_LIST -> Component.literal("Allow List:\nONLY checked worlds and servers will have panoramas captured.");
-            }))
-            .create(leftX, modeY, CONTENT_WIDTH, 20, Component.literal("Mode"), (btn, val) -> {
+            .withTooltip(mode -> Tooltip.create(Component.translatable(switch (mode) {
+                case BLOCK_LIST -> "immersivepanoramas.config.mode.block_list.tooltip";
+                case ALLOW_LIST -> "immersivepanoramas.config.mode.allow_list.tooltip";
+            })))
+            .create(leftX, modeY, CONTENT_WIDTH, 20, Component.translatable("immersivepanoramas.config.option.mode"), (btn, val) -> {
                 this.config.filterMode = val;
                 this.config.save();
             });
@@ -151,67 +178,130 @@ public class ConfigScreen extends Screen {
         this.list = new FilterSelectionList(this.minecraft, CONTENT_WIDTH, listHeight, listY, LIST_ROW_HEIGHT);
         this.list.setX(leftX);
         this.addRenderableWidget(this.list);
-        this.populateEntries();
 
         Button doneBtn = Button.builder(CommonComponents.GUI_DONE, btn -> this.onClose())
             .bounds((this.width - 150) / 2, doneY, 150, 20)
-            .tooltip(Tooltip.create(Component.literal("Save and return to the previous menu.")))
+            .tooltip(Tooltip.create(Component.translatable("immersivepanoramas.config.done.tooltip")))
             .build();
         this.addRenderableWidget(doneBtn);
+
+        if (this.cachedTargets != null) {
+            this.populateEntries();
+        } else if (!this.loadingTargets && this.minecraft != null) {
+            this.startTargetLoad();
+        }
+    }
+
+    private void startTargetLoad() {
+        Minecraft mc = this.minecraft;
+        if (mc == null) {
+            return;
+        }
+        this.loadingTargets = true;
+        ServerData currentServer = mc.getCurrentServer();
+        String currentServerIp = currentServer != null ? currentServer.ip : null;
+        String currentServerName = currentServer != null ? currentServer.name : null;
+
+        loadTargetsAsync(mc, currentServerIp, currentServerName).whenComplete((targets, error) -> mc.execute(() -> {
+            this.loadingTargets = false;
+            if (this.closed || mc.gui.screen() != this) {
+                return;
+            }
+            if (error != null) {
+                ModLogger.error("Failed to load worlds and servers", error);
+                this.cachedTargets = List.of();
+            } else {
+                this.cachedTargets = targets;
+            }
+            this.populateEntries();
+        }));
     }
 
     private void populateEntries() {
+        if (this.list == null || this.cachedTargets == null) {
+            return;
+        }
         this.list.clear();
-        if (this.minecraft == null) return;
+        for (FilterTarget target : this.cachedTargets) {
+            this.list.add(new FilterEntry(target.type(), target.title(), target.identifier()));
+        }
+    }
 
-        try {
-            LevelStorageSource source = this.minecraft.getLevelSource();
-            LevelStorageSource.LevelCandidates candidates = source.findLevelCandidates();
-            List<LevelSummary> summaries = null;
+    private static CompletableFuture<List<FilterTarget>> loadTargetsAsync(Minecraft minecraft,
+                                                                          String currentServerIp,
+                                                                          String currentServerName) {
+        CompletableFuture<List<FilterTarget>> worldsFuture = CompletableFuture
+            .supplyAsync(() -> {
+                try {
+                    return minecraft.getLevelSource().findLevelCandidates();
+                } catch (Exception e) {
+                    ModLogger.error("Failed to load singleplayer worlds", e);
+                    return null;
+                }
+            }, Util.ioPool())
+            .thenCompose(candidates -> {
+                if (candidates == null) {
+                    return CompletableFuture.completedFuture(List.<FilterTarget>of());
+                }
+                return minecraft.getLevelSource().loadLevelSummaries(candidates).handle((summaries, err) -> {
+                    List<FilterTarget> worlds = new ArrayList<>();
+                    if (summaries != null && !summaries.isEmpty()) {
+                        for (LevelSummary summary : summaries) {
+                            worlds.add(new FilterTarget(TargetType.SINGLEPLAYER, summary.getLevelName(), summary.getLevelId()));
+                        }
+                    } else {
+                        for (LevelStorageSource.LevelDirectory dir : candidates.levels()) {
+                            String folderName = dir.directoryName();
+                            worlds.add(new FilterTarget(TargetType.SINGLEPLAYER, folderName, folderName));
+                        }
+                    }
+                    return worlds;
+                });
+            });
+
+        CompletableFuture<List<FilterTarget>> serversFuture = CompletableFuture.supplyAsync(() -> {
+            List<FilterTarget> servers = new ArrayList<>();
+            Set<String> seenIps = new HashSet<>();
             try {
-                summaries = source.loadLevelSummaries(candidates).join();
-            } catch (Exception ignored) {
+                ServerList serverList = new ServerList(minecraft);
+                serverList.load();
+                for (int i = 0; i < serverList.size(); i++) {
+                    ServerData server = serverList.get(i);
+                    String trimmedIp = server.ip == null ? "" : server.ip.trim();
+                    if (trimmedIp.isEmpty()) {
+                        continue;
+                    }
+                    seenIps.add(trimmedIp.toLowerCase(Locale.ROOT));
+                    servers.add(new FilterTarget(TargetType.MULTIPLAYER, server.name, trimmedIp));
+                }
+            } catch (Exception e) {
+                ModLogger.error("Failed to load multiplayer servers", e);
             }
 
-            if (summaries != null && !summaries.isEmpty()) {
-                for (LevelSummary summary : summaries) {
-                    this.list.add(new FilterEntry(
-                        TargetType.SINGLEPLAYER,
-                        summary.getLevelName(),
-                        "Folder: " + summary.getLevelId(),
-                        summary.getLevelId()
-                    ));
-                }
-            } else {
-                for (LevelStorageSource.LevelDirectory dir : candidates.levels()) {
-                    String folderName = dir.directoryName();
-                    this.list.add(new FilterEntry(
-                        TargetType.SINGLEPLAYER,
-                        folderName,
-                        "Folder: " + folderName,
-                        folderName
-                    ));
+            if (currentServerIp != null) {
+                String trimmedIp = currentServerIp.trim();
+                if (!trimmedIp.isEmpty() && seenIps.add(trimmedIp.toLowerCase(Locale.ROOT))) {
+                    String title = (currentServerName != null && !currentServerName.isBlank()) ? currentServerName : trimmedIp;
+                    servers.add(new FilterTarget(TargetType.MULTIPLAYER, title, trimmedIp));
                 }
             }
-        } catch (Exception e) {
-            ModLogger.error("Failed to load singleplayer worlds", e);
-        }
+            return servers;
+        }, Util.ioPool());
 
-        try {
-            ServerList serverList = new ServerList(this.minecraft);
-            serverList.load();
-            for (int i = 0; i < serverList.size(); i++) {
-                ServerData server = serverList.get(i);
-                this.list.add(new FilterEntry(
-                    TargetType.MULTIPLAYER,
-                    server.name,
-                    "IP: " + server.ip,
-                    server.ip
-                ));
-            }
-        } catch (Exception e) {
-            ModLogger.error("Failed to load multiplayer servers", e);
-        }
+        return worldsFuture.thenCombine(serversFuture, (worlds, servers) -> {
+            List<FilterTarget> combined = new ArrayList<>(worlds.size() + servers.size());
+            combined.addAll(worlds);
+            combined.addAll(servers);
+            return List.copyOf(combined);
+        });
+    }
+
+    private record FilterTarget(TargetType type, String title, String identifier) {}
+
+    @Override
+    public void removed() {
+        this.closed = true;
+        super.removed();
     }
 
     @Override
@@ -230,30 +320,33 @@ public class ConfigScreen extends Screen {
 
         int leftX = (this.width - CONTENT_WIDTH) / 2;
 
-        String hint = this.config.filterMode == ModConfig.FilterMode.BLOCK_LIST
-            ? "Checked worlds and servers will be excluded:"
-            : "ONLY checked worlds and servers will have panoramas:";
-        graphics.centeredText(this.font, Component.literal(hint), this.width / 2, this.hintY, 0xFFAAAAAA);
+        Component hint = this.config.filterMode == ModConfig.FilterMode.BLOCK_LIST
+            ? HINT_BLOCK_LIST
+            : HINT_ALLOW_LIST;
+        graphics.centeredText(this.font, hint, this.width / 2, this.hintY, 0xFFAAAAAA);
 
         if (this.list != null) {
             int listY = this.list.getY();
             int listHeight = this.list.getHeight();
             graphics.fill(leftX - 1, listY - 1, leftX + CONTENT_WIDTH + 1, listY + listHeight + 1, 0x33FFFFFF);
             if (this.list.children().isEmpty()) {
-                graphics.centeredText(this.font, Component.literal("No worlds or servers found."), this.width / 2, listY + listHeight / 2 - 4, 0xFFAAAAAA);
+                Component placeholder = this.loadingTargets ? LOADING_LIST_TEXT : EMPTY_LIST_TEXT;
+                graphics.centeredText(this.font, placeholder, this.width / 2, listY + listHeight / 2 - 4, 0xFFAAAAAA);
             }
         }
     }
 
     public enum TargetType {
-        SINGLEPLAYER("[World]", 0xFF55FF55),
-        MULTIPLAYER("[Server]", 0xFF55FFFF);
+        SINGLEPLAYER(Component.translatable("immersivepanoramas.config.tag.world"), "immersivepanoramas.config.detail.folder", 0xFF55FF55),
+        MULTIPLAYER(Component.translatable("immersivepanoramas.config.tag.server"), "immersivepanoramas.config.detail.ip", 0xFF55FFFF);
 
-        final String tag;
+        final Component tag;
+        final String detailKey;
         final int color;
 
-        TargetType(String tag, int color) {
+        TargetType(Component tag, String detailKey, int color) {
             this.tag = tag;
+            this.detailKey = detailKey;
             this.color = color;
         }
     }
@@ -281,16 +374,17 @@ public class ConfigScreen extends Screen {
         private final TargetType type;
         private final String title;
         private final String detail;
-        private final String identifier;
         private final Checkbox checkbox;
+        private final List<Checkbox> children;
 
-        public FilterEntry(TargetType type, String title, String detail, String identifier) {
+        public FilterEntry(TargetType type, String title, String identifier) {
             this.type = type;
             this.title = title;
-            this.detail = detail;
-            this.identifier = identifier;
+            this.detail = Component.translatable(type.detailKey, identifier).getString();
 
-            boolean isIncluded = config.filteredWorlds.contains(identifier);
+            boolean isIncluded = type == TargetType.SINGLEPLAYER
+                ? config.containsWorld(identifier)
+                : config.containsServer(identifier);
 
             Font font = ConfigScreen.this.font;
             int boxSize = Checkbox.getBoxSize(font);
@@ -299,24 +393,25 @@ public class ConfigScreen extends Screen {
                 .maxWidth(boxSize)
                 .selected(isIncluded)
                 .onValueChange((cb, selected) -> {
-                    if (selected) {
-                        config.filteredWorlds.add(identifier);
+                    if (type == TargetType.SINGLEPLAYER) {
+                        config.setWorldFiltered(identifier, selected);
                     } else {
-                        config.filteredWorlds.remove(identifier);
+                        config.setServerFiltered(identifier, selected);
                     }
                     config.save();
                 })
                 .build();
+            this.children = List.of(this.checkbox);
         }
 
         @Override
         public List<? extends GuiEventListener> children() {
-            return List.of(this.checkbox);
+            return this.children;
         }
 
         @Override
         public List<? extends NarratableEntry> narratables() {
-            return List.of(this.checkbox);
+            return this.children;
         }
 
         @Override
@@ -325,7 +420,9 @@ public class ConfigScreen extends Screen {
                 return true;
             }
             if (this.isMouseOver(event.x(), event.y())) {
-                this.checkbox.playDownSound(Minecraft.getInstance().getSoundManager());
+                if (ConfigScreen.this.minecraft != null) {
+                    this.checkbox.playDownSound(ConfigScreen.this.minecraft.getSoundManager());
+                }
                 this.checkbox.onPress(event);
                 return true;
             }
@@ -362,9 +459,7 @@ public class ConfigScreen extends Screen {
 
             if (this.checkbox.selected()) {
                 boolean isBlock = config.filterMode == ModConfig.FilterMode.BLOCK_LIST;
-                Component status = isBlock
-                    ? Component.literal("Blocked").withStyle(ChatFormatting.RED)
-                    : Component.literal("Allowed").withStyle(ChatFormatting.GREEN);
+                Component status = isBlock ? STATUS_BLOCKED : STATUS_ALLOWED;
                 int statusColor = isBlock ? 0xFFFF5555 : 0xFF55FF55;
                 int statusWidth = font.width(status);
                 graphics.text(font, status, cbX - statusWidth - 4, y + (height - 9) / 2, statusColor);

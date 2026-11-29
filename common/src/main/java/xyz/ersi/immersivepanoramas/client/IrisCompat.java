@@ -2,25 +2,39 @@ package xyz.ersi.immersivepanoramas.client;
 
 import java.lang.reflect.Method;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class IrisCompat {
     private static final String CAPTURE_UNIFORM = "immersivePanoramasCapturing";
-    private static final String PHOTON_VIGNETTE_FUNCTION = "float vignette(vec2 uv)";
-    private static final String PHOTON_VIGNETTE_APPLICATION = "scene_color *= vignette(uv);";
+    private static final Pattern PHOTON_VIGNETTE_FUNCTION = Pattern.compile("(?m)^[ \\t]*float vignette\\(vec2 uv\\)");
+    private static final Pattern PHOTON_VIGNETTE_APPLICATION = Pattern.compile("(?m)^(?![ \\t]*//)(.*?)(scene_color \\*= vignette\\(uv\\);)");
+    private static final BooleanSupplier SHADER_PACK_IN_USE = resolveShaderPackQuery();
 
     private IrisCompat() {}
 
     static boolean isShaderPackInUse() {
+        return SHADER_PACK_IN_USE.getAsBoolean();
+    }
+
+    private static BooleanSupplier resolveShaderPackQuery() {
         try {
             Class<?> irisApi = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
             Object instance = irisApi.getMethod("getInstance").invoke(null);
             Method isShaderPackInUse = irisApi.getMethod("isShaderPackInUse");
-            return (boolean) isShaderPackInUse.invoke(instance);
+            return () -> {
+                try {
+                    return (boolean) isShaderPackInUse.invoke(instance);
+                } catch (ReflectiveOperationException | LinkageError e) {
+                    ModLogger.warn("Could not query Iris shader pack state", e);
+                    return false;
+                }
+            };
         } catch (ClassNotFoundException e) {
-            return false;
+            return () -> false;
         } catch (ReflectiveOperationException | LinkageError e) {
             ModLogger.warn("Could not query Iris shader pack state", e);
-            return false;
+            return () -> false;
         }
     }
 
@@ -37,11 +51,17 @@ public final class IrisCompat {
     }
 
     public static String patchPhotonVignette(String source) {
-        if (!source.contains(PHOTON_VIGNETTE_FUNCTION) || !source.contains(PHOTON_VIGNETTE_APPLICATION)) {
+        if (source == null || source.contains(CAPTURE_UNIFORM)) {
             return source;
         }
-
-        return source.replace(PHOTON_VIGNETTE_FUNCTION, "uniform bool " + CAPTURE_UNIFORM + "; " + PHOTON_VIGNETTE_FUNCTION)
-            .replace(PHOTON_VIGNETTE_APPLICATION, "if (!" + CAPTURE_UNIFORM + ") " + PHOTON_VIGNETTE_APPLICATION);
+        Matcher func = PHOTON_VIGNETTE_FUNCTION.matcher(source);
+        if (!func.find() || !PHOTON_VIGNETTE_APPLICATION.matcher(source).find()) {
+            return source;
+        }
+        String withUniform = new StringBuilder(source)
+            .insert(func.start(), "uniform bool " + CAPTURE_UNIFORM + ";\n")
+            .toString();
+        return PHOTON_VIGNETTE_APPLICATION.matcher(withUniform)
+            .replaceAll("$1{ if (!" + CAPTURE_UNIFORM + ") $2 }");
     }
 }

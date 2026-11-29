@@ -1,24 +1,34 @@
 package xyz.ersi.immersivepanoramas.client;
 
-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.CubeMap;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
+import net.minecraft.util.Util;
 import net.minecraft.world.level.storage.LevelResource;
+import org.joml.Quaternionf;
+import xyz.ersi.immersivepanoramas.client.PanoramaStorage.DecodedPanorama;
 import xyz.ersi.immersivepanoramas.client.config.ModConfig;
 import xyz.ersi.immersivepanoramas.mixin.client.PanoramaAccessor;
 
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 
 public class CustomPanoramaManager {
     public static final Identifier CUSTOM_PANORAMA_ID = Identifier.fromNamespaceAndPath("immersivepanoramas", "panorama");
 
+    private static final Object LOAD_LOCK = new Object();
+
     private static CubeMap customCubeMap;
     private static CustomCubeMapTexture customTexture;
     private static CapturedView capturedView;
-    private static boolean showCaptureAngle;
+    private static CompletableFuture<Void> pendingStartupLoad;
+    private static DecodedPanorama readyStartupLoad;
+    private static int loadGeneration;
+    private static boolean closed;
 
     public static float getSavedPitch() {
         return capturedView == null ? 10.0F : capturedView.pitch();
@@ -39,36 +49,114 @@ public class CustomPanoramaManager {
         return world + "|" + client.level.dimension().identifier();
     }
 
-    public static synchronized void init(Minecraft client) {
+    public static void init(Minecraft client) {
+        if (ModConfig.isDisabledByConflict()) {
+            ModLogger.LOGGER.info("{} detected; disabling Immersive Panoramas to avoid conflicts.",
+                ModConfig.getConflictingModName());
+            return;
+        }
+        ensureInitialized();
+        registerTextures(client.getTextureManager());
+
+        final int gen;
+        synchronized (LOAD_LOCK) {
+            closed = false;
+            gen = ++loadGeneration;
+            discardReadyLoadLocked();
+            pendingStartupLoad = null;
+        }
+
+        CompletableFuture<Void> loadTask = CompletableFuture
+            .supplyAsync(PanoramaStorage::loadDecoded, Util.ioPool())
+            .handle((decoded, error) -> {
+                if (error != null) {
+                    ModLogger.error("Failed to decode startup panorama", error);
+                }
+                synchronized (LOAD_LOCK) {
+                    if (decoded != null) {
+                        if (closed || gen != loadGeneration) {
+                            decoded.close();
+                        } else {
+                            discardReadyLoadLocked();
+                            readyStartupLoad = decoded;
+                        }
+                    }
+                }
+                return null;
+            });
+
+        synchronized (LOAD_LOCK) {
+            if (!closed && gen == loadGeneration) {
+                pendingStartupLoad = loadTask;
+            }
+        }
+    }
+
+    public static void finishInitialLoad() {
+        CompletableFuture<Void> task;
+        synchronized (LOAD_LOCK) {
+            task = pendingStartupLoad;
+            pendingStartupLoad = null;
+        }
+        if (task != null) {
+            task.join();
+        }
+
+        DecodedPanorama decoded;
+        synchronized (LOAD_LOCK) {
+            decoded = readyStartupLoad;
+            readyStartupLoad = null;
+        }
+        if (decoded != null) {
+            try (decoded) {
+                if (customTexture != null && customTexture.uploadPackedFaces(decoded.packedPixels(), decoded.faceSize())) {
+                    capturedView = decoded.view();
+                    ModLogger.info("Uploaded startup custom panorama to GPU");
+                }
+            }
+        }
+    }
+
+    public static void cancelPendingLoad() {
+        synchronized (LOAD_LOCK) {
+            loadGeneration++;
+            pendingStartupLoad = null;
+            discardReadyLoadLocked();
+        }
+    }
+
+    private static void discardReadyLoadLocked() {
+        if (readyStartupLoad != null) {
+            readyStartupLoad.close();
+            readyStartupLoad = null;
+        }
+    }
+
+    private static void ensureInitialized() {
         if (customTexture == null) {
             customTexture = new CustomCubeMapTexture(CUSTOM_PANORAMA_ID);
         }
         if (customCubeMap == null) {
             customCubeMap = new CubeMap(CUSTOM_PANORAMA_ID);
         }
-        registerTextures(client.getTextureManager());
-        capturedView = PanoramaStorage.load(customTexture);
-        showCaptureAngle = false;
     }
 
-    public static synchronized void registerTextures(TextureManager textureManager) {
+    public static void registerTextures(TextureManager textureManager) {
         if (customTexture != null) {
             textureManager.register(CUSTOM_PANORAMA_ID, customTexture);
         }
     }
 
-    public static synchronized boolean hasCustomPanorama() {
+    public static boolean hasCustomPanorama() {
         return customTexture != null && customTexture.isLoaded();
     }
 
-    public static synchronized void render(float rotX, float rotY) {
-        if (customCubeMap != null && hasCustomPanorama()) {
-            customCubeMap.render(rotX, showCaptureAngle ? 0.0F : rotY);
-            if (showCaptureAngle) {
-                showCaptureAngle = false;
-                ((PanoramaAccessor) Minecraft.getInstance().gameRenderer.panorama()).setSpin(0.0F);
-            }
+    public static boolean tryRender(float rotY) {
+        if (customCubeMap == null || !hasCustomPanorama()) {
+            return false;
         }
+        customCubeMap.render(getSavedPitch(), rotY);
+        return true;
     }
 
     public static float getPanoramaFov(CubeMap cubeMap, float defaultFov) {
@@ -76,25 +164,27 @@ public class CustomPanoramaManager {
         if (cubeMap != customCubeMap || view == null || !(view.fov() > 0.0F && view.fov() < 180.0F)) {
             return defaultFov;
         }
-
         return view.fov();
     }
 
-    static synchronized void uploadCapture(GpuBufferSlice readback, int faceSize, CapturedView view) {
-        if (customTexture == null) {
-            customTexture = new CustomCubeMapTexture(CUSTOM_PANORAMA_ID);
+    public static Quaternionf getPanoramaTilt(CubeMap cubeMap) {
+        CapturedView view = capturedView;
+        if (cubeMap != customCubeMap || view == null) {
+            return null;
         }
-        if (customCubeMap == null) {
-            customCubeMap = new CubeMap(CUSTOM_PANORAMA_ID);
-        }
-        registerTextures(Minecraft.getInstance().getTextureManager());
-        customTexture.uploadReadback(readback, faceSize);
-        capturedView = view;
-        showCaptureAngle = true;
-        ModLogger.info("Uploaded custom panorama faces directly to GPU memory");
+        return view.tiltQuaternion();
     }
 
-    public static synchronized void applyPanoramaRotation(Minecraft client) {
+    static void activateCapture(GpuTexture texture, GpuTextureView textureView, CapturedView view) {
+        cancelPendingLoad();
+        ensureInitialized();
+        registerTextures(Minecraft.getInstance().getTextureManager());
+        customTexture.adoptTexture(texture, textureView);
+        capturedView = view;
+        ModLogger.info("Activated GPU-captured custom panorama");
+    }
+
+    public static void applyPanoramaRotation(Minecraft client) {
         CapturedView view = capturedView;
         if (client.player == null || !ModConfig.getInstance().alignPlayerRotation || !hasCustomPanorama()
             || view == null || view.worldKey() == null || !view.worldKey().equals(getWorldKey(client))) {
@@ -115,12 +205,21 @@ public class CustomPanoramaManager {
         client.player.yBodyRotO = targetYaw;
         client.player.setXRot(view.pitch());
         client.player.xRotO = view.pitch();
+        client.player.yBob = targetYaw;
+        client.player.yBobO = targetYaw;
+        client.player.xBob = view.pitch();
+        client.player.xBobO = view.pitch();
         ModLogger.info("Aligned player with panorama at yaw {}° and pitch {}°", targetYaw, view.pitch());
     }
 
-    public static synchronized void close() {
+    public static void close() {
+        synchronized (LOAD_LOCK) {
+            closed = true;
+            loadGeneration++;
+            pendingStartupLoad = null;
+            discardReadyLoadLocked();
+        }
         capturedView = null;
-        showCaptureAngle = false;
         if (customCubeMap != null) {
             customCubeMap.close();
             customCubeMap = null;
@@ -131,5 +230,37 @@ public class CustomPanoramaManager {
         }
     }
 
-    record CapturedView(String worldKey, float yaw, float pitch, float fov) {}
+    record CapturedView(
+        String worldKey,
+        float yaw,
+        float pitch,
+        float fov,
+        float tiltX,
+        float tiltY,
+        float tiltZ,
+        float tiltW
+    ) {
+        CapturedView(String worldKey, float yaw, float pitch, float fov) {
+            this(worldKey, yaw, pitch, fov, 0.0F, 0.0F, 0.0F, 1.0F);
+        }
+
+        Quaternionf tiltQuaternion() {
+            if (!Float.isFinite(tiltX) || !Float.isFinite(tiltY) || !Float.isFinite(tiltZ) || !Float.isFinite(tiltW)) {
+                return null;
+            }
+            float lenSq = tiltX * tiltX + tiltY * tiltY + tiltZ * tiltZ + tiltW * tiltW;
+            if (lenSq < 1.0E-6F) {
+                return null;
+            }
+            float invLen = (float) (1.0 / Math.sqrt(lenSq));
+            float x = tiltX * invLen;
+            float y = tiltY * invLen;
+            float z = tiltZ * invLen;
+            float w = tiltW * invLen;
+            if (Math.abs(x) < 1.0E-5F && Math.abs(y) < 1.0E-5F && Math.abs(z) < 1.0E-5F) {
+                return null;
+            }
+            return new Quaternionf(x, y, z, w);
+        }
+    }
 }

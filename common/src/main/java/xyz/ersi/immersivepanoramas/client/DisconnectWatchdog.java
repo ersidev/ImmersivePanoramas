@@ -2,13 +2,10 @@ package xyz.ersi.immersivepanoramas.client;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 
 public final class DisconnectWatchdog implements AutoCloseable {
-    private static final Logger LOGGER = LoggerFactory.getLogger("ImmersivePanoramas");
     private static final Duration WARNING_DELAY = Duration.ofSeconds(10);
 
     private final Thread watcher;
@@ -23,7 +20,7 @@ public final class DisconnectWatchdog implements AutoCloseable {
             }
             String currentPhase = phase;
             if (currentPhase != null) {
-                LOGGER.warn("Singleplayer disconnect is still running after {} seconds ({}).\n{}\n{}",
+                ModLogger.LOGGER.warn("Singleplayer disconnect is still running after {} seconds ({}).\n{}\n{}",
                     WARNING_DELAY.toSeconds(), currentPhase, describe(clientThread), describe(serverThread));
             }
         });

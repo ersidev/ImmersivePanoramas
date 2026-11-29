@@ -14,8 +14,5 @@ neoForge {
         client {
             client()
         }
-        server {
-            server()
-        }
     }
 }

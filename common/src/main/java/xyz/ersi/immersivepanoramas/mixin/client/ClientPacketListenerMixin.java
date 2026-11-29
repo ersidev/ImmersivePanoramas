@@ -9,7 +9,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import xyz.ersi.immersivepanoramas.client.CustomPanoramaManager;
-import xyz.ersi.immersivepanoramas.client.FrozenWorldRenderer;
 import xyz.ersi.immersivepanoramas.client.config.ModConfig;
 
 @Mixin(ClientPacketListener.class)
@@ -25,9 +24,9 @@ public class ClientPacketListenerMixin {
     private void onHandleMovePlayerPosition(ClientboundPlayerPositionPacket packet, CallbackInfo ci) {
         if (!this.immersivepanoramas$initialPositionReceived) {
             this.immersivepanoramas$initialPositionReceived = true;
-            FrozenWorldRenderer.clear();
-            if (ModConfig.getInstance().isAllowed(Minecraft.getInstance())) {
-                CustomPanoramaManager.applyPanoramaRotation(Minecraft.getInstance());
+            Minecraft client = Minecraft.getInstance();
+            if (ModConfig.getInstance().isAllowed(client)) {
+                CustomPanoramaManager.applyPanoramaRotation(client);
             }
         }
     }

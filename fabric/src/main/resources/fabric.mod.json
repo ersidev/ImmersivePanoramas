@@ -14,9 +14,6 @@
   "icon": "assets/${mod_id}/icon.png",
   "environment": "client",
   "entrypoints": {
-    "client": [
-      "xyz.ersi.immersivepanoramas.client.ImmersivePanoramasClient"
-    ],
     "modmenu": [
       "xyz.ersi.immersivepanoramas.client.config.ModMenuIntegration"
     ]
@@ -26,6 +23,10 @@
   ],
   "depends": {
     "fabricloader": ">=${loader_version}",
-    "minecraft": "${minecraft_version}"
+    "minecraft": "${fabric_minecraft_version_range}",
+    "java": ">=${java_version}"
+  },
+  "suggests": {
+    "modmenu": "*"
   }
 }
