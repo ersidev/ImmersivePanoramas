@@ -31,7 +31,7 @@ public class MinecraftMixin {
         if (ModConfig.isDisabledByConflict()) {
             Minecraft client = (Minecraft) (Object) this;
             SystemToast.add(
-                client.gui.toastManager(),
+                client.getToastManager(),
                 new SystemToast.SystemToastId(8000L),
                 Component.translatable("immersivepanoramas.toast.disabled.title"),
                 Component.translatable("immersivepanoramas.toast.disabled.description", ModConfig.getConflictingModName())
@@ -54,6 +54,7 @@ public class MinecraftMixin {
         if (!ModConfig.isDisabledByConflict()) {
             PanoramaCapture.finishOnShutdown();
         }
+        CustomPanoramaManager.close();
     }
 
     @WrapMethod(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;ZZ)V")
@@ -81,8 +82,8 @@ public class MinecraftMixin {
             original.call(screen, keepResourcePacks, stopSound);
         } finally {
             PanoramaCapture.clearLiveCamera();
-            if (captured && client.gameRenderer != null && client.gameRenderer.panorama() != null) {
-                client.gameRenderer.panorama().startSpin();
+            if (captured) {
+                CustomPanoramaManager.startSpin();
             }
         }
     }

@@ -11,11 +11,10 @@
     "client.MinecraftMixin",
     "client.GameRendererMixin",
     "client.GameRendererAccessor",
-    "client.GuiRendererMixin",
+    "client.PanoramaRendererMixin",
     "client.CubeMapMixin",
     "client.IrisExclusiveUniformsMixin",
     "client.IrisProgramSourceMixin",
-    "client.LevelExtractorMixin",
     "client.PanoramaAccessor",
     "client.ClientPacketListenerMixin"
   ],

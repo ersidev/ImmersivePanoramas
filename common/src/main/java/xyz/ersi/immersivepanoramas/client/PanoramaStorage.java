@@ -104,8 +104,9 @@ final class PanoramaStorage {
             packedPixels = MemoryUtil.memAlloc((int) totalBytesLong);
 
             try (NativeImage flipped = new NativeImage(faceSize, faceSize, false)) {
+                ByteBuffer flippedBytes = MemoryUtil.memByteBuffer(flipped.getPointer(), faceBytes);
                 first.copyRect(flipped, 0, 0, 0, 0, faceSize, faceSize, false, true);
-                packedPixels.put(0, flipped.getPixelBytes(), 0, faceBytes);
+                packedPixels.put(0, flippedBytes, 0, faceBytes);
 
                 for (int i = 1; i < PanoramaCapture.FACE_COUNT; i++) {
                     try (InputStream in = Files.newInputStream(dir.resolve(faceFileName(i)));
@@ -114,7 +115,7 @@ final class PanoramaStorage {
                             throw new IllegalArgumentException("Panorama faces must have matching square dimensions");
                         }
                         face.copyRect(flipped, 0, 0, 0, 0, faceSize, faceSize, false, true);
-                        packedPixels.put(i * faceBytes, flipped.getPixelBytes(), 0, faceBytes);
+                        packedPixels.put(i * faceBytes, flippedBytes, 0, faceBytes);
                     }
                 }
             }
@@ -321,7 +322,8 @@ final class PanoramaStorage {
     private static void writeFacePng(ByteBuffer rawPixels, int faceSize, int faceIndex, Path output) throws IOException {
         IntBuffer src = rawPixels.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
         try (NativeImage face = new NativeImage(faceSize, faceSize, false)) {
-            IntBuffer dst = face.getPixelBytes().duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+            int faceBytes = faceSize * faceSize * Integer.BYTES;
+            IntBuffer dst = MemoryUtil.memByteBuffer(face.getPointer(), faceBytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
             int faceBase = faceIndex * faceSize * faceSize;
             // fused vertical flip (bottom-up GPU readback -> top-down PNG) + opaque alpha (0xFF)
             for (int y = 0; y < faceSize; y++) {
