@@ -1,15 +1,14 @@
 package xyz.ersi.immersivepanoramas.client;
 
-import com.mojang.renderpearl.api.textures.GpuTexture;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.CubeMap;
-import net.minecraft.client.renderer.texture.TextureManager;
-import net.minecraft.resources.Identifier;
+import net.minecraft.client.renderer.PanoramaRenderer;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
-import net.minecraft.util.Util;
 import net.minecraft.world.level.storage.LevelResource;
 import org.joml.Quaternionf;
+import xyz.ersi.immersivepanoramas.client.CustomCubeMapTexture.FaceTexture;
 import xyz.ersi.immersivepanoramas.client.PanoramaStorage.DecodedPanorama;
 import xyz.ersi.immersivepanoramas.client.config.ModConfig;
 import xyz.ersi.immersivepanoramas.mixin.client.PanoramaAccessor;
@@ -18,17 +17,19 @@ import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
 public class CustomPanoramaManager {
-    public static final Identifier CUSTOM_PANORAMA_ID = Identifier.fromNamespaceAndPath("immersivepanoramas", "panorama");
+    public static final ResourceLocation CUSTOM_PANORAMA_ID = new ResourceLocation("immersivepanoramas", "panorama");
 
     private static final Object LOAD_LOCK = new Object();
 
     private static CubeMap customCubeMap;
     private static CustomCubeMapTexture customTexture;
     private static CapturedView capturedView;
+    private static PanoramaRenderer activePanorama;
     private static CompletableFuture<Void> pendingStartupLoad;
     private static DecodedPanorama readyStartupLoad;
     private static int loadGeneration;
     private static boolean closed;
+    private static boolean spinHeld;
 
     public static float getSavedPitch() {
         return capturedView == null ? 10.0F : capturedView.pitch();
@@ -46,7 +47,7 @@ public class CustomPanoramaManager {
         } else {
             return null;
         }
-        return world + "|" + client.level.dimension().identifier();
+        return world + "|" + client.level.dimension().location();
     }
 
     public static void init(Minecraft client) {
@@ -55,8 +56,7 @@ public class CustomPanoramaManager {
                 ModConfig.getConflictingModName());
             return;
         }
-        ensureInitialized();
-        registerTextures(client.getTextureManager());
+        ensureInitialized(client);
 
         final int gen;
         synchronized (LOAD_LOCK) {
@@ -132,18 +132,12 @@ public class CustomPanoramaManager {
         }
     }
 
-    private static void ensureInitialized() {
+    private static void ensureInitialized(Minecraft client) {
         if (customTexture == null) {
-            customTexture = new CustomCubeMapTexture(CUSTOM_PANORAMA_ID);
+            customTexture = new CustomCubeMapTexture(CUSTOM_PANORAMA_ID, client.getTextureManager());
         }
         if (customCubeMap == null) {
             customCubeMap = new CubeMap(CUSTOM_PANORAMA_ID);
-        }
-    }
-
-    public static void registerTextures(TextureManager textureManager) {
-        if (customTexture != null) {
-            textureManager.register(CUSTOM_PANORAMA_ID, customTexture);
         }
     }
 
@@ -151,11 +145,11 @@ public class CustomPanoramaManager {
         return customTexture != null && customTexture.isLoaded();
     }
 
-    public static boolean tryRender(float rotY) {
+    public static boolean tryRender(Minecraft client, float rotY, float alpha) {
         if (customCubeMap == null || !hasCustomPanorama()) {
             return false;
         }
-        customCubeMap.render(getSavedPitch(), rotY);
+        customCubeMap.render(client, getSavedPitch(), rotY, alpha);
         return true;
     }
 
@@ -175,11 +169,22 @@ public class CustomPanoramaManager {
         return view.tiltQuaternion();
     }
 
-    static void activateCapture(GpuTexture texture, GpuTextureView textureView, CapturedView view) {
+    public static void holdSpin() {
+        spinHeld = true;
+    }
+
+    public static void startSpin() {
+        spinHeld = false;
+    }
+
+    public static boolean isSpinHeld() {
+        return spinHeld;
+    }
+
+    static void activateCapture(Minecraft client, FaceTexture[] textures, CapturedView view) {
         cancelPendingLoad();
-        ensureInitialized();
-        registerTextures(Minecraft.getInstance().getTextureManager());
-        customTexture.adoptTexture(texture, textureView);
+        ensureInitialized(client);
+        customTexture.adoptFaces(textures);
         capturedView = view;
         ModLogger.info("Activated GPU-captured custom panorama");
     }
@@ -191,10 +196,7 @@ public class CustomPanoramaManager {
             return;
         }
 
-        float currentSpin = 0.0F;
-        if (client.gameRenderer != null && client.gameRenderer.panorama() != null) {
-            currentSpin = ((PanoramaAccessor) client.gameRenderer.panorama()).getSpin();
-        }
+        float currentSpin = getSpin();
 
         float targetYaw = Mth.wrapDegrees(view.yaw() + currentSpin);
         client.player.setYRot(targetYaw);
@@ -212,6 +214,27 @@ public class CustomPanoramaManager {
         ModLogger.info("Aligned player with panorama at yaw {}° and pitch {}°", targetYaw, view.pitch());
     }
 
+    public static void trackPanorama(PanoramaRenderer panorama) {
+        if (activePanorama != null && activePanorama != panorama) {
+            ((PanoramaAccessor) panorama).setSpin(getSpin());
+        }
+        activePanorama = panorama;
+    }
+
+    static PanoramaRenderer getActivePanorama() {
+        return activePanorama;
+    }
+
+    static void resetSpin() {
+        if (activePanorama != null) {
+            ((PanoramaAccessor) activePanorama).setSpin(0.0F);
+        }
+    }
+
+    private static float getSpin() {
+        return activePanorama == null ? 0.0F : ((PanoramaAccessor) activePanorama).getSpin();
+    }
+
     public static void close() {
         synchronized (LOAD_LOCK) {
             closed = true;
@@ -220,14 +243,13 @@ public class CustomPanoramaManager {
             discardReadyLoadLocked();
         }
         capturedView = null;
-        if (customCubeMap != null) {
-            customCubeMap.close();
-            customCubeMap = null;
-        }
+        spinHeld = false;
+        customCubeMap = null;
         if (customTexture != null) {
             customTexture.close();
             customTexture = null;
         }
+        activePanorama = null;
     }
 
     record CapturedView(

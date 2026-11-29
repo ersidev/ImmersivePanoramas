@@ -8,6 +8,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.main.GameConfig;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -21,6 +22,9 @@ import xyz.ersi.immersivepanoramas.client.config.ModConfig;
 @Mixin(Minecraft.class)
 public class MinecraftMixin {
 
+    @Shadow
+    private float pausePartialTick;
+
     @Inject(method = "<init>", at = @At("TAIL"))
     private void onInit(GameConfig gameConfig, CallbackInfo ci) {
         CustomPanoramaManager.init((Minecraft) (Object) this);
@@ -31,7 +35,7 @@ public class MinecraftMixin {
         if (ModConfig.isDisabledByConflict()) {
             Minecraft client = (Minecraft) (Object) this;
             SystemToast.add(
-                client.gui.toastManager(),
+                client.getToasts(),
                 new SystemToast.SystemToastId(8000L),
                 Component.translatable("immersivepanoramas.toast.disabled.title"),
                 Component.translatable("immersivepanoramas.toast.disabled.description", ModConfig.getConflictingModName())
@@ -54,35 +58,37 @@ public class MinecraftMixin {
         if (!ModConfig.isDisabledByConflict()) {
             PanoramaCapture.finishOnShutdown();
         }
+        CustomPanoramaManager.close();
     }
 
-    @WrapMethod(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;ZZ)V")
-    private void duringDisconnect(Screen screen, boolean keepResourcePacks, boolean stopSound, Operation<Void> original) {
+    @WrapMethod(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;Z)V")
+    private void duringDisconnect(Screen screen, boolean transferring, Operation<Void> original) {
         if (ModConfig.isDisabledByConflict()) {
-            original.call(screen, keepResourcePacks, stopSound);
+            original.call(screen, transferring);
             return;
         }
         Minecraft client = (Minecraft) (Object) this;
         if (!ModConfig.getInstance().isAllowed(client)) {
             PanoramaCapture.clearLiveCamera();
-            original.call(screen, keepResourcePacks, stopSound);
+            original.call(screen, transferring);
             return;
         }
         boolean captured = false;
         try (DisconnectWatchdog watchdog = DisconnectWatchdog.start(client)) {
             try {
-                captured = PanoramaCapture.captureOnDisconnect(client);
+                float partialTick = client.isPaused() ? this.pausePartialTick : client.getFrameTime();
+                captured = PanoramaCapture.captureOnDisconnect(client, partialTick);
             } catch (RuntimeException e) {
                 ModLogger.error("Could not start panorama capture", e);
             }
             if (watchdog != null) {
                 watchdog.finishingDisconnect();
             }
-            original.call(screen, keepResourcePacks, stopSound);
+            original.call(screen, transferring);
         } finally {
             PanoramaCapture.clearLiveCamera();
-            if (captured && client.gameRenderer != null && client.gameRenderer.panorama() != null) {
-                client.gameRenderer.panorama().startSpin();
+            if (captured) {
+                CustomPanoramaManager.startSpin();
             }
         }
     }

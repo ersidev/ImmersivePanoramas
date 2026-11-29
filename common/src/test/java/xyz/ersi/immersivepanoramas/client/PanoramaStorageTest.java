@@ -54,8 +54,8 @@ class PanoramaStorageTest {
                 assertEquals(faceSize, png.getWidth());
                 assertEquals(faceSize, png.getHeight());
                 // bottom-up row 0 in rawPixels had alpha=0; top-down PNG row (faceSize - 1) must have alpha=0xFF
-                int topRowFirst = png.getPixel(0, 0);
-                int bottomRowFirst = png.getPixel(0, faceSize - 1);
+                int topRowFirst = png.getPixelRGBA(0, 0);
+                int bottomRowFirst = png.getPixelRGBA(0, faceSize - 1);
                 assertEquals(0xFF000000, topRowFirst & 0xFF000000);
                 assertEquals(0xFF000000, bottomRowFirst & 0xFF000000);
                 assertNotEquals(topRowFirst, bottomRowFirst);

@@ -8,7 +8,7 @@ modId="${mod_id}"
 version="${version}"
 displayName="${mod_name}"
 description='''${description}'''
-iconFile="assets/${mod_id}/icon.png"
+logoFile="assets/${mod_id}/icon.png"
 authors="${mod_author}"
 displayURL="${mod_homepage}"
 
@@ -25,6 +25,6 @@ config="immersivepanoramas.mixins.json"
 [[dependencies.${mod_id}]]
     modId="minecraft"
     type="required"
-    versionRange="${neoforge_minecraft_version_range}"
+    versionRange="${minecraft_version_range}"
     ordering="NONE"
     side="CLIENT"

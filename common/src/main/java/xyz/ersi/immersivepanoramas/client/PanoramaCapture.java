@@ -3,23 +3,11 @@ package xyz.ersi.immersivepanoramas.client;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.renderpearl.api.GpuFormat;
-import com.mojang.renderpearl.api.buffers.GpuBuffer;
-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
-import com.mojang.renderpearl.api.commands.CommandEncoder;
-import com.mojang.renderpearl.api.commands.GpuFence;
-import com.mojang.renderpearl.api.device.GpuDevice;
-import com.mojang.renderpearl.api.textures.GpuTexture;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
+import net.minecraft.Util;
 import net.minecraft.client.Camera;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.Panorama;
-import net.minecraft.client.renderer.state.GameRenderState;
-import net.minecraft.client.renderer.state.level.CameraRenderState;
-import net.minecraft.gizmos.Gizmos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -27,12 +15,14 @@ import org.joml.Matrix4fc;
 import org.joml.Quaternionf;
 import org.joml.Quaternionfc;
 import org.joml.Vector3f;
+import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL32C;
 import org.lwjgl.system.MemoryUtil;
+import xyz.ersi.immersivepanoramas.client.CustomCubeMapTexture.FaceTexture;
 import xyz.ersi.immersivepanoramas.client.CustomPanoramaManager.CapturedView;
 import xyz.ersi.immersivepanoramas.client.config.ModConfig;
 import xyz.ersi.immersivepanoramas.client.config.ModConfig.CaptureResolution;
 import xyz.ersi.immersivepanoramas.mixin.client.GameRendererAccessor;
-import xyz.ersi.immersivepanoramas.mixin.client.PanoramaAccessor;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.TimeUnit;
@@ -42,7 +32,6 @@ public class PanoramaCapture {
     private static final int FACE_SIZE_STEP = 64;
     static final int FACE_COUNT = 6;
     private static final long READBACK_TIMEOUT = TimeUnit.SECONDS.toNanos(10);
-    private static final Runnable NO_OP = () -> {};
 
     private static boolean isCapturing;
     private static CameraView captureView;
@@ -53,35 +42,29 @@ public class PanoramaCapture {
     private static float lastCameraYaw;
     private static float lastCameraPitch;
     private static float lastCameraFov;
-    private static Quaternionf lastCameraRotation;
 
     public static boolean isCapturing() {
         return isCapturing;
     }
 
-    public static void recordLiveCamera(
-        ClientLevel level,
-        Vec3 position,
-        float yaw,
-        float pitch,
-        float fov,
-        Quaternionfc rotation
-    ) {
+    public static void recordLiveCamera(ClientLevel level, Vec3 position, float yaw, float pitch, float fov) {
         lastCameraLevel = level;
         lastCameraPos = position;
         lastCameraYaw = yaw;
         lastCameraPitch = pitch;
         lastCameraFov = fov;
-        lastCameraRotation = rotation != null ? new Quaternionf(rotation) : null;
     }
 
     public static void clearLiveCamera() {
         lastCameraLevel = null;
         lastCameraPos = null;
-        lastCameraRotation = null;
     }
 
     public static boolean captureOnDisconnect(Minecraft client) {
+        return captureOnDisconnect(client, client.getFrameTime());
+    }
+
+    public static boolean captureOnDisconnect(Minecraft client, float partialTick) {
         LocalPlayer player = client.player;
         ModConfig config = ModConfig.getInstance();
         if (client.level == null || player == null || isCapturing || !config.isAllowed(client)) {
@@ -89,22 +72,22 @@ public class PanoramaCapture {
         }
 
         boolean hasRecorded = lastCameraLevel == client.level && lastCameraPos != null;
-        Camera camera = client.gameRenderer.mainCamera();
-        boolean hasCamera = !hasRecorded && camera.isInitialized() && !camera.isPanoramicMode();
-        Vec3 startPosition = hasRecorded ? lastCameraPos : (hasCamera ? camera.position() : null);
-        float yaw = hasRecorded ? lastCameraYaw : (hasCamera ? camera.yRot() : player.getYRot());
-        float pitch = Mth.clamp(hasRecorded ? lastCameraPitch : (hasCamera ? camera.xRot() : player.getXRot()), -90.0F, 90.0F);
-        float fov = hasRecorded ? lastCameraFov : (hasCamera ? camera.getFov() : 0.0F);
-        Quaternionfc liveRotation = hasRecorded ? lastCameraRotation : (hasCamera ? camera.rotation() : null);
+        Camera camera = client.gameRenderer.getMainCamera();
+        boolean hasCamera = !hasRecorded && camera.isInitialized() && !client.gameRenderer.isPanoramicMode();
+        Vec3 startPosition = hasRecorded ? lastCameraPos : (hasCamera ? camera.getPosition() : null);
+        float yaw = hasRecorded ? lastCameraYaw : (hasCamera ? camera.getYRot() : player.getYRot());
+        float pitch = Mth.clamp(hasRecorded ? lastCameraPitch : (hasCamera ? camera.getXRot() : player.getXRot()), -90.0F, 90.0F);
+        float fov = hasRecorded ? lastCameraFov
+            : (hasCamera ? (float) ((GameRendererAccessor) client.gameRenderer).captureFov(camera, partialTick, true) : 0.0F);
 
-        Matrix4f bobMatrix = sampleLiveCameraEffects(client, hasRecorded || hasCamera);
-        PostCameraEffect effect = computePostCameraEffect(startPosition, yaw, pitch, liveRotation, bobMatrix);
+        Matrix4f bobMatrix = sampleLiveCameraEffects(client, hasRecorded || hasCamera, partialTick);
+        PostCameraEffect effect = computePostCameraEffect(startPosition, yaw, pitch, null, bobMatrix);
         startPosition = effect.position();
 
         int requestedSize = config.captureResolution == CaptureResolution.AUTO
-            ? chooseFaceSize(client.gameRenderer.mainRenderTarget().height, fov)
+            ? chooseFaceSize(client.getMainRenderTarget().height, fov)
             : config.captureResolution.getFaceSize();
-        int maxTextureSize = RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSize();
+        int maxTextureSize = RenderSystem.maxSupportedTextureSize();
         int faceSize = Math.min(requestedSize, maxTextureSize);
 
         Quaternionf tilt = effect.tilt();
@@ -122,12 +105,9 @@ public class PanoramaCapture {
         isCapturing = true;
         try {
             close();
-            captureFaces(client, capture, startPosition);
-            Panorama panorama = client.gameRenderer.panorama();
-            if (panorama != null) {
-                ((PanoramaAccessor) panorama).setSpin(0.0F);
-                panorama.holdSpin();
-            }
+            captureFaces(client, capture, startPosition, partialTick);
+            CustomPanoramaManager.resetSpin();
+            CustomPanoramaManager.holdSpin();
             capture.submittedAt = System.nanoTime();
             pendingCapture = capture;
             return true;
@@ -143,7 +123,7 @@ public class PanoramaCapture {
     }
 
     public static CameraView getCaptureView(Camera camera) {
-        if (captureView == null || camera != Minecraft.getInstance().gameRenderer.mainCamera()) {
+        if (captureView == null || camera != Minecraft.getInstance().gameRenderer.getMainCamera()) {
             return null;
         }
         return captureView;
@@ -164,55 +144,52 @@ public class PanoramaCapture {
         return (int) Math.ceil(boundedPixels / FACE_SIZE_STEP) * FACE_SIZE_STEP;
     }
 
-    private static void captureFaces(Minecraft client, PendingCapture capture, Vec3 position) {
+    private static void captureFaces(Minecraft client, PendingCapture capture, Vec3 position, float partialTick) {
         int windowWidth = client.getWindow().getWidth();
         int windowHeight = client.getWindow().getHeight();
-        RenderTarget target = client.gameRenderer.mainRenderTarget();
+        RenderTarget target = client.getMainRenderTarget();
         int targetWidth = target.width;
         int targetHeight = target.height;
         float yaw = capture.view.yaw();
-        Camera camera = client.gameRenderer.mainCamera();
-        boolean wasPanoramic = camera.isPanoramicMode();
+        boolean wasPanoramic = client.gameRenderer.isPanoramicMode();
         boolean renderBlockOutline = ((GameRendererAccessor) client.gameRenderer).isRenderBlockOutline();
         boolean shadersActive = IrisCompat.isShaderPackInUse();
         int faceSize = capture.faceSize;
         int faceBytes = faceSize * faceSize * Integer.BYTES;
 
+        int previousPackBuffer = GL32C.glGetInteger(GL32C.GL_PIXEL_PACK_BUFFER_BINDING);
         boolean resized = false;
-        GpuTexture cubemapTexture = null;
-        GpuTextureView cubemapView = null;
+        FaceTexture[] faceTextures = null;
+        int drawFbo = 0;
         try {
             client.gameRenderer.setRenderBlockOutline(false);
             if (!wasPanoramic) {
-                camera.enablePanoramicMode();
+                client.gameRenderer.setPanoramicMode(true);
+                client.levelRenderer.graphicsChanged();
             }
 
             resized = true;
             client.getWindow().setWidth(faceSize);
             client.getWindow().setHeight(faceSize);
-            // keep the separate HUD depth target used with post effects at the same size
+            target.resize(faceSize, faceSize, Minecraft.ON_OSX);
             client.gameRenderer.resize(faceSize, faceSize);
 
-            requireRgba8ColorTexture(target);
+            capture.buffer = GL32C.glGenBuffers();
+            GL32C.glBindBuffer(GL32C.GL_PIXEL_PACK_BUFFER, capture.buffer);
+            GL32C.glBufferData(GL32C.GL_PIXEL_PACK_BUFFER, (long) faceBytes * FACE_COUNT, GL32C.GL_STREAM_READ);
+            GL32C.glBindBuffer(GL32C.GL_PIXEL_PACK_BUFFER, previousPackBuffer);
 
-            GpuDevice device = RenderSystem.getDevice();
-            capture.buffer = device.createBuffer(
-                () -> "Panorama capture",
-                GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_COPY_SRC,
-                (long) faceBytes * FACE_COUNT
-            );
+            faceTextures = CustomCubeMapTexture.allocateFaceTextures(faceSize);
+            drawFbo = GL30C.glGenFramebuffers();
+            final FaceTexture[] targetFaces = faceTextures;
+            final int fbo = drawFbo;
 
-            cubemapTexture = CustomCubeMapTexture.createCubemapTexture(device, CustomPanoramaManager.CUSTOM_PANORAMA_ID, faceSize);
-            cubemapView = device.createTextureView(cubemapTexture);
-            final GpuTexture targetCubemap = cubemapTexture;
-
-            DeltaTracker frozenDeltaTracker = freezeDeltaTracker(client.getDeltaTracker());
             boolean resizedForCapture = windowWidth != faceSize || windowHeight != faceSize
                 || targetWidth != faceSize || targetHeight != faceSize;
             if (shadersActive || resizedForCapture) {
                 // shaders turn away to reject stale temporal history; after a resize, other mods may also lazily reallocate targets on the first frame
                 float warmupYaw = shadersActive ? Mth.wrapDegrees(yaw - 90.0F) : Mth.wrapDegrees(yaw);
-                position = renderCaptureFrame(client, frozenDeltaTracker, new CameraView(position, warmupYaw, 0.0F, 90.0F), null, null);
+                position = renderCaptureFrame(client, partialTick, new CameraView(position, warmupYaw, 0.0F, 90.0F), null);
             }
 
             for (int i = 0; i < FACE_COUNT; i++) {
@@ -227,34 +204,25 @@ public class PanoramaCapture {
                     case 5 -> 90.0F;
                     default -> 0.0F;
                 };
+                int faceIndex = i;
                 long faceOffset = (long) i * faceBytes;
-                int layer = CustomCubeMapTexture.faceToLayer(i);
-                boolean isLastFace = i == FACE_COUNT - 1;
                 boolean[] faceGrabbed = new boolean[1];
 
                 position = renderCaptureFrame(
                     client,
-                    frozenDeltaTracker,
+                    partialTick,
                     new CameraView(position, faceYaw, facePitch, 90.0F),
                     renderedTarget -> {
-                        GpuTexture colorTexture = requireRgba8ColorTexture(renderedTarget);
-                        device.createCommandEncoder().copyTextureToBuffer(colorTexture, capture.buffer, faceOffset, NO_OP, 0);
+                        renderedTarget.bindWrite(false);
+                        int prevPack = GL32C.glGetInteger(GL32C.GL_PIXEL_PACK_BUFFER_BINDING);
+                        GL32C.glBindBuffer(GL32C.GL_PIXEL_PACK_BUFFER, capture.buffer);
+                        try {
+                            GL32C.glReadPixels(0, 0, faceSize, faceSize, GL32C.GL_RGBA, GL32C.GL_UNSIGNED_BYTE, faceOffset);
+                        } finally {
+                            GL32C.glBindBuffer(GL32C.GL_PIXEL_PACK_BUFFER, prevPack);
+                        }
+                        CustomCubeMapTexture.blitFaceFromTarget(fbo, renderedTarget, targetFaces[faceIndex], faceSize);
                         faceGrabbed[0] = true;
-                    },
-                    encoder -> {
-                        if (!faceGrabbed[0]) {
-                            return;
-                        }
-                        encoder.copyBufferToTexture(
-                            capture.buffer.slice(faceOffset, faceBytes),
-                            0, 0, faceSize, faceSize,
-                            targetCubemap,
-                            0, 0, faceSize, faceSize,
-                            0, layer
-                        );
-                        if (isLastFace) {
-                            capture.fence = encoder.createFence();
-                        }
                     }
                 );
                 if (!faceGrabbed[0]) {
@@ -262,97 +230,62 @@ public class PanoramaCapture {
                 }
             }
 
-            CustomPanoramaManager.activateCapture(cubemapTexture, cubemapView, capture.view);
-            cubemapTexture = null;
-            cubemapView = null;
+            capture.fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            if (capture.fence == 0) {
+                throw new IllegalStateException("Could not fence panorama readback");
+            }
+
+            CustomPanoramaManager.activateCapture(client, faceTextures, capture.view);
+            faceTextures = null;
         } finally {
             if (!wasPanoramic) {
-                camera.disablePanoramicMode();
+                client.gameRenderer.setPanoramicMode(false);
+                client.levelRenderer.graphicsChanged();
             }
             client.gameRenderer.setRenderBlockOutline(renderBlockOutline);
             try {
                 try {
-                    if (cubemapView != null) {
-                        cubemapView.close();
+                    if (drawFbo != 0) {
+                        GL30C.glDeleteFramebuffers(drawFbo);
                     }
                 } finally {
-                    if (cubemapTexture != null) {
-                        cubemapTexture.close();
-                    }
+                    CustomCubeMapTexture.releaseAll(faceTextures);
                 }
             } finally {
                 if (resized) {
                     client.getWindow().setWidth(windowWidth);
                     client.getWindow().setHeight(windowHeight);
                     if (targetWidth > 0 && targetHeight > 0) {
+                        target.resize(targetWidth, targetHeight, Minecraft.ON_OSX);
                         client.gameRenderer.resize(targetWidth, targetHeight);
                     }
+                    target.bindWrite(true);
                 }
             }
         }
     }
 
-    static DeltaTracker freezeDeltaTracker(DeltaTracker source) {
-        float partialTick = source.getGameTimeDeltaPartialTick(false);
-        float partialTickIgnoreFreeze = source.getGameTimeDeltaPartialTick(true);
-        return new DeltaTracker() {
-            @Override
-            public float getGameTimeDeltaTicks() {
-                return 0.0F;
-            }
-
-            @Override
-            public float getGameTimeDeltaPartialTick(boolean ignoreFreeze) {
-                return ignoreFreeze ? partialTickIgnoreFreeze : partialTick;
-            }
-
-            @Override
-            public float getRealtimeDeltaTicks() {
-                return 0.0F;
-            }
-        };
-    }
-
     private static Vec3 renderCaptureFrame(
         Minecraft client,
-        DeltaTracker deltaTracker,
+        float partialTick,
         CameraView view,
-        Consumer<RenderTarget> onWorldRendered,
-        Consumer<CommandEncoder> beforeSubmit
+        Consumer<RenderTarget> onWorldRendered
     ) {
         captureView = view;
         activeFrameGrabber = onWorldRendered;
+        boolean prevNoRender = client.noRender;
         try {
-            Vec3 position;
-            try (Gizmos.TemporaryCollection ignored = client.levelExtractor.collectPerFrameMainThreadGizmos()) {
-                client.gameRenderer.update(deltaTracker);
-                position = client.gameRenderer.mainCamera().position();
-                client.gameRenderer.extract(deltaTracker, true);
-            }
-            try (Gizmos.TemporaryCollection ignored = client.levelRenderer.collectPerFrameRenderThreadGizmos()) {
-                RenderSystem.executePendingTasks();
-                client.gameRenderer.render();
-            }
-            CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
-            if (beforeSubmit != null) {
-                beforeSubmit.accept(encoder);
-            }
-            encoder.submit();
-            RenderSystem.getDynamicUniforms().reset();
-            client.levelRenderer.endFrame();
-            return position;
+            client.noRender = false;
+            // shader post-processing can leave depth writes disabled
+            RenderSystem.depthMask(true);
+            client.getMainRenderTarget().bindWrite(true);
+            client.gameRenderer.render(partialTick, Util.getNanos(), true);
+            return client.gameRenderer.getMainCamera().getPosition();
         } finally {
+            client.noRender = prevNoRender;
             activeFrameGrabber = null;
             captureView = null;
         }
-    }
-
-    private static GpuTexture requireRgba8ColorTexture(RenderTarget target) {
-        GpuTexture colorTexture = target.getColorTexture();
-        if (colorTexture == null || colorTexture.getFormat() != GpuFormat.RGBA8_UNORM) {
-            throw new IllegalStateException("Panorama capture requires an RGBA8 main render target");
-        }
-        return colorTexture;
     }
 
     public static void processPendingCapture() {
@@ -368,18 +301,35 @@ public class PanoramaCapture {
         ByteBuffer rawPixels = null;
         try {
             long remaining = READBACK_TIMEOUT - (System.nanoTime() - capture.submittedAt);
-            if (!capture.fence.awaitCompletion(shuttingDown ? Math.max(0L, remaining) : 0L)) {
+            int status = GL32C.glClientWaitSync(capture.fence, GL32C.GL_SYNC_FLUSH_COMMANDS_BIT,
+                shuttingDown ? Math.max(0L, remaining) : 0L);
+            if (status == GL32C.GL_WAIT_FAILED) {
+                throw new IllegalStateException("Could not wait for panorama readback");
+            }
+            if (status == GL32C.GL_TIMEOUT_EXPIRED) {
                 if (shuttingDown || remaining <= 0L) {
                     throw new IllegalStateException("Timed out waiting for panorama readback");
                 }
                 return;
             }
             pendingCapture = null;
+            int totalBytes = capture.faceSize * capture.faceSize * Integer.BYTES * FACE_COUNT;
             try (capture) {
-                try (GpuBufferSlice.MappedView view = capture.buffer.map(true, false)) {
-                    int totalBytes = capture.faceSize * capture.faceSize * Integer.BYTES * FACE_COUNT;
-                    rawPixels = MemoryUtil.memAlloc(totalBytes);
-                    rawPixels.put(0, view.data(), 0, totalBytes);
+                int previousPackBuffer = GL32C.glGetInteger(GL32C.GL_PIXEL_PACK_BUFFER_BINDING);
+                GL32C.glBindBuffer(GL32C.GL_PIXEL_PACK_BUFFER, capture.buffer);
+                try {
+                    ByteBuffer pixels = GL32C.glMapBufferRange(GL32C.GL_PIXEL_PACK_BUFFER, 0, totalBytes, GL32C.GL_MAP_READ_BIT);
+                    if (pixels == null) {
+                        throw new IllegalStateException("Could not map panorama readback");
+                    }
+                    try {
+                        rawPixels = MemoryUtil.memAlloc(totalBytes);
+                        rawPixels.put(0, pixels, 0, totalBytes);
+                    } finally {
+                        GL32C.glUnmapBuffer(GL32C.GL_PIXEL_PACK_BUFFER);
+                    }
+                } finally {
+                    GL32C.glBindBuffer(GL32C.GL_PIXEL_PACK_BUFFER, previousPackBuffer);
                 }
             }
             PanoramaStorage.queueSave(rawPixels, capture.faceSize, capture.view);
@@ -414,21 +364,15 @@ public class PanoramaCapture {
         }
     }
 
-    private static Matrix4f sampleLiveCameraEffects(Minecraft client, boolean hasLiveView) {
+    private static Matrix4f sampleLiveCameraEffects(Minecraft client, boolean hasLiveView, float partialTick) {
         if (!hasLiveView || client.gameRenderer == null) {
             return null;
         }
-        GameRenderState renderState = client.gameRenderer.gameRenderState();
-        if (renderState == null || renderState.levelRenderState == null
-            || renderState.levelRenderState.cameraRenderState == null) {
-            return null;
-        }
-        CameraRenderState cameraState = renderState.levelRenderState.cameraRenderState;
         PoseStack poseStack = new PoseStack();
         GameRendererAccessor accessor = (GameRendererAccessor) client.gameRenderer;
-        accessor.invokeBobHurt(cameraState, poseStack);
-        if (renderState.optionsRenderState != null && renderState.optionsRenderState.bobView) {
-            accessor.invokeBobView(cameraState, poseStack);
+        accessor.invokeBobHurt(poseStack, partialTick);
+        if (client.options.bobView().get()) {
+            accessor.invokeBobView(poseStack, partialTick);
         }
         return new Matrix4f(poseStack.last().pose());
     }
@@ -490,8 +434,8 @@ public class PanoramaCapture {
         private final CapturedView view;
         private final int faceSize;
         private long submittedAt;
-        private GpuBuffer buffer;
-        private GpuFence fence;
+        private int buffer;
+        private long fence;
 
         private PendingCapture(CapturedView view, int faceSize) {
             this.view = view;
@@ -501,12 +445,12 @@ public class PanoramaCapture {
         @Override
         public void close() {
             try {
-                if (fence != null) {
-                    fence.close();
+                if (fence != 0) {
+                    GL32C.glDeleteSync(fence);
                 }
             } finally {
-                if (buffer != null) {
-                    buffer.close();
+                if (buffer != 0) {
+                    GL32C.glDeleteBuffers(buffer);
                 }
             }
         }

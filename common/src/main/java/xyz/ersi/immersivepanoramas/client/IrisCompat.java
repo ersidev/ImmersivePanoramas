@@ -13,13 +13,21 @@ public final class IrisCompat {
 
     private IrisCompat() {}
 
+    private static Class<?> irisClass(String name) throws ClassNotFoundException {
+        try {
+            return Class.forName("net.irisshaders.iris." + name);
+        } catch (ClassNotFoundException e) {
+            return Class.forName("net.coderbot.iris." + name);
+        }
+    }
+
     static boolean isShaderPackInUse() {
         return SHADER_PACK_IN_USE.getAsBoolean();
     }
 
     private static BooleanSupplier resolveShaderPackQuery() {
         try {
-            Class<?> irisApi = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
+            Class<?> irisApi = irisClass("api.v0.IrisApi");
             Object instance = irisApi.getMethod("getInstance").invoke(null);
             Method isShaderPackInUse = irisApi.getMethod("isShaderPackInUse");
             return () -> {
@@ -40,8 +48,8 @@ public final class IrisCompat {
 
     public static void registerCaptureUniform(Object uniformHolder) {
         try {
-            Class<?> holderType = Class.forName("net.irisshaders.iris.gl.uniform.UniformHolder");
-            Class<?> frequencyType = Class.forName("net.irisshaders.iris.gl.uniform.UniformUpdateFrequency");
+            Class<?> holderType = irisClass("gl.uniform.UniformHolder");
+            Class<?> frequencyType = irisClass("gl.uniform.UniformUpdateFrequency");
             Method uniform1b = holderType.getMethod("uniform1b", frequencyType, String.class, BooleanSupplier.class);
             uniform1b.invoke(uniformHolder, frequencyType.getField("PER_FRAME").get(null), CAPTURE_UNIFORM,
                 (BooleanSupplier) PanoramaCapture::isCapturing);
