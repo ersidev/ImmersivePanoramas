@@ -8,25 +8,10 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
-import java.util.HashSet;
-import java.util.Set;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PanoramaCaptureTest {
-
-    @Test
-    void faceToLayerIsExactBijectionMatchingMinecraftCubemapOrder() {
-        int[] expected = {4, 0, 5, 1, 3, 2};
-        Set<Integer> layers = new HashSet<>();
-        for (int face = 0; face < PanoramaCapture.FACE_COUNT; face++) {
-            int layer = CustomCubeMapTexture.faceToLayer(face);
-            assertEquals(expected[face], layer);
-            assertTrue(layers.add(layer), "Duplicate cubemap layer for face " + face);
-        }
-        assertEquals(PanoramaCapture.FACE_COUNT, layers.size());
-    }
 
     @Test
     void chooseFaceSizeClampsAndStepsTo64Pixels() {

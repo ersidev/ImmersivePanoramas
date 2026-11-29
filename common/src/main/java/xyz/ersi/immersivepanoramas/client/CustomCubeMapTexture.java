@@ -1,84 +1,156 @@
 package xyz.ersi.immersivepanoramas.client;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.TextureUtil;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.GpuFormat;
-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
-import com.mojang.renderpearl.api.commands.CommandEncoder;
-import com.mojang.renderpearl.api.device.GpuDevice;
-import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.GpuTexture;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.resources.Identifier;
+import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
+import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL12C;
+import org.lwjgl.opengl.GL30C;
+import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 
-public class CustomCubeMapTexture extends AbstractTexture {
-    // maps captured face indices (0..5: front, right, back, left, up, down) to MC cubemap array layers
-    private static final int[] FACE_TO_LAYER = {4, 0, 5, 1, 3, 2};
+public class CustomCubeMapTexture implements AutoCloseable {
+    private static final int FACE_COUNT = 6;
 
-    private final Identifier id;
+    private final ResourceLocation id;
+    private final TextureManager textureManager;
+    private boolean loaded;
 
-    public CustomCubeMapTexture(Identifier id) {
+    public CustomCubeMapTexture(ResourceLocation id, TextureManager textureManager) {
         this.id = id;
-        this.sampler = RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR);
-    }
-
-    static int faceToLayer(int face) {
-        return FACE_TO_LAYER[face];
+        this.textureManager = textureManager;
     }
 
     public boolean isLoaded() {
-        return this.textureView != null;
+        return this.loaded;
     }
 
     boolean uploadPackedFaces(ByteBuffer packedPixels, int faceSize) {
-        GpuDevice device = RenderSystem.getDevice();
-        int maxTextureSize = device.getDeviceInfo().limits().maxTextureSize();
+        int maxTextureSize = RenderSystem.maxSupportedTextureSize();
         if (faceSize <= 0 || faceSize > maxTextureSize) {
             ModLogger.error("Saved panorama face size {} exceeds max texture size {}", faceSize, maxTextureSize);
             return false;
         }
 
-        GpuTexture newTexture = null;
-        GpuTextureView newView = null;
+        FaceTexture[] textures = null;
         try {
-            newTexture = createCubemapTexture(device, this.id, faceSize);
-            newView = device.createTextureView(newTexture);
-            CommandEncoder encoder = device.createCommandEncoder();
+            textures = allocateFaceTextures(faceSize);
             int faceBytes = faceSize * faceSize * Integer.BYTES;
-
-            for (int i = 0; i < FACE_TO_LAYER.length; i++) {
-                ByteBuffer faceSlice = packedPixels.slice(i * faceBytes, faceBytes);
-                GpuBufferSlice staging = encoder.transientMemory().uploadStaging(faceSlice, 1L, 16);
-                encoder.copyBufferToTexture(staging, 0, 0, faceSize, faceSize, newTexture, 0, 0, faceSize, faceSize, 0, FACE_TO_LAYER[i]);
+            for (int i = 0; i < FACE_COUNT; i++) {
+                textures[i].upload(packedPixels.slice(i * faceBytes, faceBytes), faceSize);
             }
-            encoder.submit();
-
-            adoptTexture(newTexture, newView);
-            newTexture = null;
-            newView = null;
+            adoptFaces(textures);
+            textures = null;
             return true;
         } catch (Exception e) {
-            if (newView != null) {
-                newView.close();
-            }
-            if (newTexture != null) {
-                newTexture.close();
-            }
             ModLogger.error("Failed to upload decoded panorama to GPU", e);
             return false;
+        } finally {
+            releaseAll(textures);
         }
     }
 
-    static GpuTexture createCubemapTexture(GpuDevice device, Identifier id, int faceSize) {
-        int usage = GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_CUBEMAP_COMPATIBLE;
-        return device.createTexture(id::toString, usage, GpuFormat.RGBA8_UNORM, faceSize, faceSize, FACE_TO_LAYER.length, 1);
+    static FaceTexture[] allocateFaceTextures(int faceSize) {
+        FaceTexture[] textures = new FaceTexture[FACE_COUNT];
+        boolean completed = false;
+        try {
+            for (int i = 0; i < FACE_COUNT; i++) {
+                textures[i] = new FaceTexture();
+                textures[i].prepare(faceSize);
+            }
+            completed = true;
+            return textures;
+        } finally {
+            if (!completed) {
+                releaseAll(textures);
+            }
+        }
     }
 
-    void adoptTexture(GpuTexture newTexture, GpuTextureView newView) {
-        this.releaseTextures();
-        this.texture = newTexture;
-        this.textureView = newView;
+    static void blitFaceFromTarget(int drawFbo, RenderTarget source, FaceTexture destination, int faceSize) {
+        if (drawFbo == 0 || source == null || destination == null) {
+            return;
+        }
+        int prevReadFbo = GL11C.glGetInteger(GL30C.GL_READ_FRAMEBUFFER_BINDING);
+        int prevDrawFbo = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            FloatBuffer prevClearColor = stack.mallocFloat(4);
+            GL11C.glGetFloatv(GL11C.GL_COLOR_CLEAR_VALUE, prevClearColor);
+
+            GL30C.glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, source.frameBufferId);
+            GL30C.glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, drawFbo);
+            GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, destination.getId(), 0);
+            // flip vertically on GPU (bottom-up FBO -> top-down 2D texture)
+            GL30C.glBlitFramebuffer(0, faceSize, faceSize, 0, 0, 0, faceSize, faceSize, GL11C.GL_COLOR_BUFFER_BIT, GL11C.GL_NEAREST);
+            // shader packs can leave the world render target transparent
+            GL11C.glColorMask(false, false, false, true);
+            GL11C.glClearColor(0.0F, 0.0F, 0.0F, 1.0F);
+            GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
+            GL11C.glColorMask(true, true, true, true);
+            GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, 0, 0);
+
+            GL11C.glClearColor(prevClearColor.get(0), prevClearColor.get(1), prevClearColor.get(2), prevClearColor.get(3));
+        } finally {
+            GL30C.glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+            GL30C.glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, prevReadFbo);
+        }
+    }
+
+    static void releaseAll(FaceTexture[] textures) {
+        if (textures != null) {
+            for (FaceTexture texture : textures) {
+                if (texture != null) {
+                    texture.releaseId();
+                }
+            }
+        }
+    }
+
+    void adoptFaces(FaceTexture[] textures) {
+        for (int i = 0; i < FACE_COUNT; i++) {
+            this.textureManager.register(faceId(i), textures[i]);
+            textures[i] = null;
+        }
+        this.loaded = true;
+    }
+
+    private ResourceLocation faceId(int index) {
+        return this.id.withSuffix("_" + index + ".png");
+    }
+
+    @Override
+    public void close() {
+        for (int i = 0; i < FACE_COUNT; i++) {
+            this.textureManager.release(faceId(i));
+        }
+        this.loaded = false;
+    }
+
+    static class FaceTexture extends AbstractTexture {
+        private void prepare(int faceSize) {
+            TextureUtil.prepareImage(getId(), faceSize, faceSize);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL12C.GL_CLAMP_TO_EDGE);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
+        }
+
+        private void upload(ByteBuffer pixels, int faceSize) {
+            this.bind();
+            GL11C.glPixelStorei(GL11C.GL_UNPACK_ROW_LENGTH, 0);
+            GL11C.glPixelStorei(GL11C.GL_UNPACK_SKIP_PIXELS, 0);
+            GL11C.glPixelStorei(GL11C.GL_UNPACK_SKIP_ROWS, 0);
+            GL11C.glPixelStorei(GL11C.GL_UNPACK_ALIGNMENT, 4);
+            GL11C.glTexSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, 0, faceSize, faceSize, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
+        }
+
+        @Override
+        public void load(ResourceManager resourceManager) {}
     }
 }

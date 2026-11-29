@@ -31,7 +31,7 @@ public class MinecraftMixin {
         if (ModConfig.isDisabledByConflict()) {
             Minecraft client = (Minecraft) (Object) this;
             SystemToast.add(
-                client.gui.toastManager(),
+                client.getToasts(),
                 new SystemToast.SystemToastId(8000L),
                 Component.translatable("immersivepanoramas.toast.disabled.title"),
                 Component.translatable("immersivepanoramas.toast.disabled.description", ModConfig.getConflictingModName())
@@ -54,18 +54,19 @@ public class MinecraftMixin {
         if (!ModConfig.isDisabledByConflict()) {
             PanoramaCapture.finishOnShutdown();
         }
+        CustomPanoramaManager.close();
     }
 
-    @WrapMethod(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;ZZ)V")
-    private void duringDisconnect(Screen screen, boolean keepResourcePacks, boolean stopSound, Operation<Void> original) {
+    @WrapMethod(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;Z)V")
+    private void duringDisconnect(Screen screen, boolean transferring, Operation<Void> original) {
         if (ModConfig.isDisabledByConflict()) {
-            original.call(screen, keepResourcePacks, stopSound);
+            original.call(screen, transferring);
             return;
         }
         Minecraft client = (Minecraft) (Object) this;
         if (!ModConfig.getInstance().isAllowed(client)) {
             PanoramaCapture.clearLiveCamera();
-            original.call(screen, keepResourcePacks, stopSound);
+            original.call(screen, transferring);
             return;
         }
         boolean captured = false;
@@ -78,11 +79,11 @@ public class MinecraftMixin {
             if (watchdog != null) {
                 watchdog.finishingDisconnect();
             }
-            original.call(screen, keepResourcePacks, stopSound);
+            original.call(screen, transferring);
         } finally {
             PanoramaCapture.clearLiveCamera();
-            if (captured && client.gameRenderer != null && client.gameRenderer.panorama() != null) {
-                client.gameRenderer.panorama().startSpin();
+            if (captured) {
+                CustomPanoramaManager.startSpin();
             }
         }
     }

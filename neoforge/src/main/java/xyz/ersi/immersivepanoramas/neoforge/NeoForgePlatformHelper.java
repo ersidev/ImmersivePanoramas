@@ -22,7 +22,7 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
 
     @Override
     public boolean isDevelopmentEnvironment() {
-        return !FMLEnvironment.isProduction();
+        return !FMLEnvironment.production;
     }
 
     @Override
@@ -31,8 +31,7 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
         if (modList != null) {
             return modList.isLoaded(modId);
         }
-        FMLLoader loader = FMLLoader.getCurrentOrNull();
-        LoadingModList loading = loader == null ? null : loader.getLoadingModList();
+        LoadingModList loading = FMLLoader.getLoadingModList();
         return loading != null && loading.getModFileById(modId) != null;
     }
 }

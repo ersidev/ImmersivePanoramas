@@ -3,14 +3,16 @@ package xyz.ersi.immersivepanoramas.client;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import com.mojang.blaze3d.platform.NativeImage;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 import org.lwjgl.system.MemoryUtil;
 import xyz.ersi.immersivepanoramas.client.CustomPanoramaManager.CapturedView;
+import xyz.ersi.immersivepanoramas.mixin.client.NativeImageAccessor;
 import xyz.ersi.immersivepanoramas.platform.Services;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
@@ -100,22 +102,18 @@ final class PanoramaStorage {
             if (totalBytesLong > Integer.MAX_VALUE) {
                 throw new IllegalArgumentException("Panorama exceeds maximum buffer size");
             }
-            int faceBytes = (int) faceBytesLong;
+            int facePixelCount = faceSize * faceSize;
             packedPixels = MemoryUtil.memAlloc((int) totalBytesLong);
+            IntBuffer dst = packedPixels.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
 
-            try (NativeImage flipped = new NativeImage(faceSize, faceSize, false)) {
-                first.copyRect(flipped, 0, 0, 0, 0, faceSize, faceSize, false, true);
-                packedPixels.put(0, flipped.getPixelBytes(), 0, faceBytes);
-
-                for (int i = 1; i < PanoramaCapture.FACE_COUNT; i++) {
-                    try (InputStream in = Files.newInputStream(dir.resolve(faceFileName(i)));
-                         NativeImage face = NativeImage.read(in)) {
-                        if (face.getWidth() != faceSize || face.getHeight() != faceSize) {
-                            throw new IllegalArgumentException("Panorama faces must have matching square dimensions");
-                        }
-                        face.copyRect(flipped, 0, 0, 0, 0, faceSize, faceSize, false, true);
-                        packedPixels.put(i * faceBytes, flipped.getPixelBytes(), 0, faceBytes);
+            copyOpaquePixels(first, dst, 0, facePixelCount);
+            for (int i = 1; i < PanoramaCapture.FACE_COUNT; i++) {
+                try (InputStream in = Files.newInputStream(dir.resolve(faceFileName(i)));
+                     NativeImage face = NativeImage.read(in)) {
+                    if (face.getWidth() != faceSize || face.getHeight() != faceSize) {
+                        throw new IllegalArgumentException("Panorama faces must have matching square dimensions");
                     }
+                    copyOpaquePixels(face, dst, i * facePixelCount, facePixelCount);
                 }
             }
 
@@ -130,6 +128,13 @@ final class PanoramaStorage {
             if (packedPixels != null) {
                 MemoryUtil.memFree(packedPixels);
             }
+        }
+    }
+
+    private static void copyOpaquePixels(NativeImage face, IntBuffer dst, int dstOffset, int pixelCount) {
+        IntBuffer src = pixels(face).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+        for (int p = 0; p < pixelCount; p++) {
+            dst.put(dstOffset + p, src.get(p) | 0xFF000000);
         }
     }
 
@@ -321,7 +326,7 @@ final class PanoramaStorage {
     private static void writeFacePng(ByteBuffer rawPixels, int faceSize, int faceIndex, Path output) throws IOException {
         IntBuffer src = rawPixels.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
         try (NativeImage face = new NativeImage(faceSize, faceSize, false)) {
-            IntBuffer dst = face.getPixelBytes().duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+            IntBuffer dst = pixels(face).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
             int faceBase = faceIndex * faceSize * faceSize;
             // fused vertical flip (bottom-up GPU readback -> top-down PNG) + opaque alpha (0xFF)
             for (int y = 0; y < faceSize; y++) {
@@ -495,6 +500,23 @@ final class PanoramaStorage {
 
     static String faceFileName(int face) {
         return "panorama_" + face + ".png";
+    }
+
+    static ByteBuffer pixels(NativeImage face) {
+        long pointer;
+        if ((Object) face instanceof NativeImageAccessor accessor) {
+            pointer = accessor.getPixelsPointer();
+        } else {
+            // unit tests run without mixin applied
+            try {
+                Field pixelsField = NativeImage.class.getDeclaredField("pixels");
+                pixelsField.setAccessible(true);
+                pointer = pixelsField.getLong(face);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Failed to access NativeImage pixels pointer", e);
+            }
+        }
+        return MemoryUtil.memByteBuffer(pointer, face.getWidth() * face.getHeight() * Integer.BYTES);
     }
 
     static final class DecodedPanorama implements AutoCloseable {
