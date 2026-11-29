@@ -1,7 +1,7 @@
 package xyz.ersi.immersivepanoramas.client;
 
-import com.mojang.renderpearl.api.textures.GpuTexture;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.CubeMap;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -29,6 +29,7 @@ public class CustomPanoramaManager {
     private static DecodedPanorama readyStartupLoad;
     private static int loadGeneration;
     private static boolean closed;
+    private static boolean spinHeld;
 
     public static float getSavedPitch() {
         return capturedView == null ? 10.0F : capturedView.pitch();
@@ -175,6 +176,18 @@ public class CustomPanoramaManager {
         return view.tiltQuaternion();
     }
 
+    public static void holdSpin() {
+        spinHeld = true;
+    }
+
+    public static void startSpin() {
+        spinHeld = false;
+    }
+
+    public static boolean isSpinHeld() {
+        return spinHeld;
+    }
+
     static void activateCapture(GpuTexture texture, GpuTextureView textureView, CapturedView view) {
         cancelPendingLoad();
         ensureInitialized();
@@ -192,8 +205,8 @@ public class CustomPanoramaManager {
         }
 
         float currentSpin = 0.0F;
-        if (client.gameRenderer != null && client.gameRenderer.panorama() != null) {
-            currentSpin = ((PanoramaAccessor) client.gameRenderer.panorama()).getSpin();
+        if (client.gameRenderer != null && client.gameRenderer.getPanorama() != null) {
+            currentSpin = ((PanoramaAccessor) client.gameRenderer.getPanorama()).getSpin();
         }
 
         float targetYaw = Mth.wrapDegrees(view.yaw() + currentSpin);
@@ -220,6 +233,7 @@ public class CustomPanoramaManager {
             discardReadyLoadLocked();
         }
         capturedView = null;
+        spinHeld = false;
         if (customCubeMap != null) {
             customCubeMap.close();
             customCubeMap = null;

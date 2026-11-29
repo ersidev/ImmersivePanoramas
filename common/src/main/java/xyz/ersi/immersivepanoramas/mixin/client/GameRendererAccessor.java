@@ -2,6 +2,7 @@ package xyz.ersi.immersivepanoramas.mixin.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.state.GameRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
@@ -11,6 +12,9 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 public interface GameRendererAccessor {
     @Accessor("renderBlockOutline")
     boolean isRenderBlockOutline();
+
+    @Accessor("gameRenderState")
+    GameRenderState getGameRenderState();
 
     @Invoker("bobHurt")
     void invokeBobHurt(CameraRenderState cameraState, PoseStack poseStack);

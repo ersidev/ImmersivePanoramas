@@ -1,15 +1,19 @@
 package xyz.ersi.immersivepanoramas.client;
 
+import com.mojang.blaze3d.opengl.GlTexture;
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.GpuFormat;
-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
-import com.mojang.renderpearl.api.commands.CommandEncoder;
-import com.mojang.renderpearl.api.device.GpuDevice;
-import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.GpuTexture;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.blaze3d.textures.FilterMode;
+import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.blaze3d.textures.TextureFormat;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.Identifier;
+import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL13C;
+import org.lwjgl.opengl.GL30C;
 
 import java.nio.ByteBuffer;
 
@@ -34,7 +38,7 @@ public class CustomCubeMapTexture extends AbstractTexture {
 
     boolean uploadPackedFaces(ByteBuffer packedPixels, int faceSize) {
         GpuDevice device = RenderSystem.getDevice();
-        int maxTextureSize = device.getDeviceInfo().limits().maxTextureSize();
+        int maxTextureSize = device.getMaxTextureSize();
         if (faceSize <= 0 || faceSize > maxTextureSize) {
             ModLogger.error("Saved panorama face size {} exceeds max texture size {}", faceSize, maxTextureSize);
             return false;
@@ -50,10 +54,8 @@ public class CustomCubeMapTexture extends AbstractTexture {
 
             for (int i = 0; i < FACE_TO_LAYER.length; i++) {
                 ByteBuffer faceSlice = packedPixels.slice(i * faceBytes, faceBytes);
-                GpuBufferSlice staging = encoder.transientMemory().uploadStaging(faceSlice, 1L, 16);
-                encoder.copyBufferToTexture(staging, 0, 0, faceSize, faceSize, newTexture, 0, 0, faceSize, faceSize, 0, FACE_TO_LAYER[i]);
+                encoder.writeToTexture(newTexture, faceSlice, NativeImage.Format.RGBA, 0, FACE_TO_LAYER[i], 0, 0, faceSize, faceSize);
             }
-            encoder.submit();
 
             adoptTexture(newTexture, newView);
             newTexture = null;
@@ -71,13 +73,31 @@ public class CustomCubeMapTexture extends AbstractTexture {
         }
     }
 
+    static void copyFaceOnGpu(int readFbo, GpuTexture colorTexture, GpuTexture cubemapTexture, int layer, int faceSize) {
+        if (readFbo == 0 || !(colorTexture instanceof GlTexture glColor) || !(cubemapTexture instanceof GlTexture glCubemap)) {
+            return;
+        }
+        int prevReadFbo = GL11C.glGetInteger(GL30C.GL_READ_FRAMEBUFFER_BINDING);
+        int prevCubeMap = GL11C.glGetInteger(GL13C.GL_TEXTURE_BINDING_CUBE_MAP);
+        try {
+            GL30C.glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, readFbo);
+            GL30C.glFramebufferTexture2D(GL30C.GL_READ_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, glColor.glId(), 0);
+            GL11C.glBindTexture(GL13C.GL_TEXTURE_CUBE_MAP, glCubemap.glId());
+            GL11C.glCopyTexSubImage2D(GL13C.GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer, 0, 0, 0, 0, 0, faceSize, faceSize);
+            GL30C.glFramebufferTexture2D(GL30C.GL_READ_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, 0, 0);
+        } finally {
+            GL11C.glBindTexture(GL13C.GL_TEXTURE_CUBE_MAP, prevCubeMap);
+            GL30C.glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, prevReadFbo);
+        }
+    }
+
     static GpuTexture createCubemapTexture(GpuDevice device, Identifier id, int faceSize) {
         int usage = GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_CUBEMAP_COMPATIBLE;
-        return device.createTexture(id::toString, usage, GpuFormat.RGBA8_UNORM, faceSize, faceSize, FACE_TO_LAYER.length, 1);
+        return device.createTexture(id::toString, usage, TextureFormat.RGBA8, faceSize, faceSize, FACE_TO_LAYER.length, 1);
     }
 
     void adoptTexture(GpuTexture newTexture, GpuTextureView newView) {
-        this.releaseTextures();
+        super.close();
         this.texture = newTexture;
         this.textureView = newView;
     }

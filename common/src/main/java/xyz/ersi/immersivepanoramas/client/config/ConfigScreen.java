@@ -204,7 +204,7 @@ public class ConfigScreen extends Screen {
 
         loadTargetsAsync(mc, currentServerIp, currentServerName).whenComplete((targets, error) -> mc.execute(() -> {
             this.loadingTargets = false;
-            if (this.closed || mc.gui.screen() != this) {
+            if (this.closed || mc.screen != this) {
                 return;
             }
             if (error != null) {
@@ -308,7 +308,7 @@ public class ConfigScreen extends Screen {
     public void onClose() {
         this.config.save();
         if (this.minecraft != null) {
-            this.minecraft.gui.setScreen(this.parent);
+            this.minecraft.setScreen(this.parent);
         }
     }
 

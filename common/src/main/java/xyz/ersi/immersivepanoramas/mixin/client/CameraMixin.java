@@ -12,7 +12,6 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
-import org.joml.Vector3fc;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -24,9 +23,9 @@ import xyz.ersi.immersivepanoramas.client.config.ModConfig;
 
 @Mixin(value = Camera.class, priority = 2000)
 public abstract class CameraMixin {
-    @Shadow @Final private static Vector3fc FORWARDS;
-    @Shadow @Final private static Vector3fc UP;
-    @Shadow @Final private static Vector3fc LEFT;
+    @Shadow @Final private static Vector3f FORWARDS;
+    @Shadow @Final private static Vector3f UP;
+    @Shadow @Final private static Vector3f LEFT;
 
     @Shadow @Final private Minecraft minecraft;
     @Shadow @Final private BlockPos.MutableBlockPos blockPosition;
@@ -60,7 +59,7 @@ public abstract class CameraMixin {
         PanoramaCapture.CameraView view = PanoramaCapture.getCaptureView(camera);
         if (view == null) {
             if (this.initialized && !this.isPanoramicMode && !ModConfig.isDisabledByConflict()
-                && camera == this.minecraft.gameRenderer.mainCamera()) {
+                && camera == this.minecraft.gameRenderer.getMainCamera()) {
                 PanoramaCapture.recordLiveCamera(this.minecraft.level, this.position, this.yRot, this.xRot, this.fov, this.rotation);
             }
             return;
@@ -92,7 +91,7 @@ public abstract class CameraMixin {
     }
 
     @Inject(method = "extractRenderState", at = @At("TAIL"))
-    private void enforceCleanCaptureState(CameraRenderState cameraState, DeltaTracker deltaTracker, CallbackInfo ci) {
+    private void enforceCleanCaptureState(CameraRenderState cameraState, float partialTicks, CallbackInfo ci) {
         Camera camera = (Camera) (Object) this;
         PanoramaCapture.CameraView view = PanoramaCapture.getCaptureView(camera);
         if (view == null) {
@@ -100,7 +99,6 @@ public abstract class CameraMixin {
         }
 
         cameraState.isPanoramicMode = true;
-        cameraState.isFirstPerson = true;
         cameraState.pos = this.position;
         cameraState.xRot = this.xRot;
         cameraState.yRot = this.yRot;

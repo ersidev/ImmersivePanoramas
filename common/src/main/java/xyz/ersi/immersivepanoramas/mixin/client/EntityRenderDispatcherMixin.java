@@ -22,7 +22,7 @@ public class EntityRenderDispatcherMixin {
 
     @Inject(method = "shouldRender", at = @At("HEAD"), cancellable = true)
     private void skipLocalPlayerShouldRenderDuringCapture(Entity entity, Frustum frustum, double camX, double camY, double camZ,
-                                                          float partialTicks, CallbackInfoReturnable<Boolean> cir) {
+                                                          CallbackInfoReturnable<Boolean> cir) {
         if (PanoramaCapture.isCapturing() && entity == Minecraft.getInstance().player) {
             cir.setReturnValue(false);
         }
