@@ -92,7 +92,7 @@ public abstract class CameraMixin {
     }
 
     @Inject(method = "extractRenderState", at = @At("TAIL"))
-    private void enforceCleanCaptureState(CameraRenderState cameraState, DeltaTracker deltaTracker, CallbackInfo ci) {
+    private void enforceCleanCaptureState(CameraRenderState cameraState, float partialTicks, CallbackInfo ci) {
         Camera camera = (Camera) (Object) this;
         PanoramaCapture.CameraView view = PanoramaCapture.getCaptureView(camera);
         if (view == null) {
@@ -100,7 +100,6 @@ public abstract class CameraMixin {
         }
 
         cameraState.isPanoramicMode = true;
-        cameraState.isFirstPerson = true;
         cameraState.pos = this.position;
         cameraState.xRot = this.xRot;
         cameraState.yRot = this.yRot;

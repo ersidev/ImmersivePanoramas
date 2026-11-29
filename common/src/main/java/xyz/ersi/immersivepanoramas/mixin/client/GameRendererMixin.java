@@ -1,5 +1,7 @@
 package xyz.ersi.immersivepanoramas.mixin.client;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -8,11 +10,13 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.render.GuiRenderer;
+import net.minecraft.client.renderer.DebugCrosshairRenderer;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.ScreenEffectRenderer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.state.GameRenderState;
-import net.minecraft.client.renderer.state.OptionsRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
-import net.minecraft.client.renderer.state.level.PlayerRenderState;
+import org.joml.Matrix4fc;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -32,7 +36,7 @@ public class GameRendererMixin {
     @Final
     private RenderTarget mainRenderTarget;
 
-    @Inject(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;applyPostEffects()V", shift = At.Shift.AFTER))
+    @Inject(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/fog/FogRenderer;endFrame()V"))
     private void grabCapturedWorldFrame(CallbackInfo ci) {
         if (PanoramaCapture.isCapturing()) {
             PanoramaCapture.onWorldFrameRendered(this.mainRenderTarget);
@@ -63,13 +67,9 @@ public class GameRendererMixin {
         original.call(gui, deltaTracker, shouldRenderLevel, resourcesLoaded);
     }
 
-    @Inject(method = "renderLevel", at = @At("HEAD"))
-    private void clearSpinningEffectsDuringCapture(CallbackInfo ci) {
-        if (PanoramaCapture.isCapturing()) {
-            PlayerRenderState playerState = this.gameRenderState.levelRenderState.playerRenderState;
-            playerState.portalEffectIntensity = 0.0F;
-            playerState.nauseaEffectIntensity = 0.0F;
-        }
+    @ModifyExpressionValue(method = "renderLevel", at = @At(value = "FIELD", target = "Lnet/minecraft/client/renderer/state/OptionsRenderState;screenEffectScale:F"))
+    private float clearSpinningEffectsDuringCapture(float scale) {
+        return PanoramaCapture.isCapturing() ? 0.0F : scale;
     }
 
     @WrapMethod(method = {"bobHurt", "bobView"})
@@ -79,12 +79,21 @@ public class GameRendererMixin {
         }
     }
 
-    @WrapMethod(method = "render3dHud")
-    private void skip3dHudDuringCapture(CameraRenderState cameraState, PlayerRenderState playerState,
-                                        OptionsRenderState optionsState, boolean consistentDepthRequired,
-                                        Operation<Void> original) {
+    @WrapMethod(method = "renderItemInHand")
+    private void skipHandDuringCapture(CameraRenderState cameraState, float partialTick, Matrix4fc viewMatrix, Operation<Void> original) {
         if (!PanoramaCapture.isCapturing()) {
-            original.call(cameraState, playerState, optionsState, consistentDepthRequired);
+            original.call(cameraState, partialTick, viewMatrix);
         }
+    }
+
+    @WrapWithCondition(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/ScreenEffectRenderer;submit(ZZFLnet/minecraft/client/renderer/SubmitNodeCollector;Z)V"))
+    private boolean skipScreenEffectDuringCapture(ScreenEffectRenderer renderer, boolean isFirstPerson, boolean sleeping,
+                                                  float partialTick, SubmitNodeCollector collector, boolean isHudHidden) {
+        return !PanoramaCapture.isCapturing();
+    }
+
+    @WrapWithCondition(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/DebugCrosshairRenderer;render(Lnet/minecraft/client/renderer/state/level/CameraRenderState;I)V"))
+    private boolean skipDebugCrosshairDuringCapture(DebugCrosshairRenderer renderer, CameraRenderState cameraState, int guiScale) {
+        return !PanoramaCapture.isCapturing();
     }
 }

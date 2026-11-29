@@ -20,7 +20,7 @@ public class LevelExtractorMixin {
 
     @Inject(method = "isEntityVisible", at = @At("HEAD"), cancellable = true)
     private void hideLocalPlayerDuringCapture(Entity entity, Frustum frustum, double camX, double camY, double camZ,
-                                              float partialTicks, long chunkFadeDuration, CallbackInfoReturnable<Boolean> cir) {
+                                              CallbackInfoReturnable<Boolean> cir) {
         if (PanoramaCapture.isCapturing() && entity == this.minecraft.player) {
             cir.setReturnValue(false);
         }

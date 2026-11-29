@@ -1,16 +1,16 @@
 package xyz.ersi.immersivepanoramas.client;
 
+import com.mojang.blaze3d.GpuFormat;
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.buffers.GpuFence;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.renderpearl.api.GpuFormat;
-import com.mojang.renderpearl.api.buffers.GpuBuffer;
-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
-import com.mojang.renderpearl.api.commands.CommandEncoder;
-import com.mojang.renderpearl.api.commands.GpuFence;
-import com.mojang.renderpearl.api.device.GpuDevice;
-import com.mojang.renderpearl.api.textures.GpuTexture;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -190,7 +190,6 @@ public class PanoramaCapture {
             resized = true;
             client.getWindow().setWidth(faceSize);
             client.getWindow().setHeight(faceSize);
-            // keep the separate HUD depth target used with post effects at the same size
             client.gameRenderer.resize(faceSize, faceSize);
 
             requireRgba8ColorTexture(target);
@@ -331,7 +330,7 @@ public class PanoramaCapture {
             }
             try (Gizmos.TemporaryCollection ignored = client.levelRenderer.collectPerFrameRenderThreadGizmos()) {
                 RenderSystem.executePendingTasks();
-                client.gameRenderer.render();
+                client.gameRenderer.render(deltaTracker, true);
             }
             CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
             if (beforeSubmit != null) {
