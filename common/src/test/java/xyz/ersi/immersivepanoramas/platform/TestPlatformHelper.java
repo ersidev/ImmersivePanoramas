@@ -4,13 +4,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 public class TestPlatformHelper implements IPlatformHelper {
     private static volatile Path configDir;
     private static volatile Path gameDir;
-    private static final Set<String> LOADED_MODS = ConcurrentHashMap.newKeySet();
 
     public static void setConfigDir(Path dir) {
         configDir = dir;
@@ -18,18 +15,6 @@ public class TestPlatformHelper implements IPlatformHelper {
 
     public static void setGameDir(Path dir) {
         gameDir = dir;
-    }
-
-    public static void setModLoaded(String modId, boolean loaded) {
-        if (loaded) {
-            LOADED_MODS.add(modId);
-        } else {
-            LOADED_MODS.remove(modId);
-        }
-    }
-
-    public static void reset() {
-        LOADED_MODS.clear();
     }
 
     @Override
@@ -69,6 +54,6 @@ public class TestPlatformHelper implements IPlatformHelper {
 
     @Override
     public boolean isModLoaded(String modId) {
-        return LOADED_MODS.contains(modId);
+        return false;
     }
 }

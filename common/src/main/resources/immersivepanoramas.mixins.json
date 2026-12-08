@@ -19,6 +19,8 @@
     "client.PanoramaAccessor",
     "client.ScreenAccessor",
     "client.NativeImageAccessor",
+    "client.ScreenMixin",
+    "client.ProgressScreenAccessor",
     "client.ClientPacketListenerMixin"
   ],
   "injectors": {

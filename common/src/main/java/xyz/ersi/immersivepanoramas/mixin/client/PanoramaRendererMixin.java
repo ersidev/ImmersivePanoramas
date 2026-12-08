@@ -19,7 +19,7 @@ public class PanoramaRendererMixin {
         at = @At(value = "INVOKE", target = "Ljava/lang/Double;doubleValue()D")
     )
     private double holdPanoramaSpin(double speed) {
-        return CustomPanoramaManager.isSpinHeld() ? 0.0D : speed;
+        return CustomPanoramaManager.shouldHoldSpin() ? 0.0D : speed;
     }
 
     @WrapOperation(
