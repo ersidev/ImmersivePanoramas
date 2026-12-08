@@ -16,6 +16,8 @@
     "client.IrisExclusiveUniformsMixin",
     "client.IrisProgramSourceMixin",
     "client.PanoramaAccessor",
+    "client.ScreenMixin",
+    "client.ProgressScreenAccessor",
     "client.ClientPacketListenerMixin"
   ],
   "injectors": {

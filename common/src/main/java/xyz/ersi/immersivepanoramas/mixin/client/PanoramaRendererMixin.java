@@ -16,7 +16,7 @@ public class PanoramaRendererMixin {
 
     @ModifyVariable(method = "render", at = @At("HEAD"), argsOnly = true)
     private boolean holdPanoramaSpin(boolean shouldSpin) {
-        return shouldSpin && !CustomPanoramaManager.isSpinHeld();
+        return shouldSpin && !CustomPanoramaManager.shouldHoldSpin();
     }
 
     @WrapOperation(
