@@ -29,6 +29,9 @@ public class CustomPanoramaManager {
     private static DecodedPanorama readyStartupLoad;
     private static int loadGeneration;
     private static boolean closed;
+    private static boolean spinHeld;
+    private static boolean skipNextSpinFrame;
+    private static int disconnectDepth;
 
     public static float getSavedPitch() {
         return capturedView == null ? 10.0F : capturedView.pitch();
@@ -175,6 +178,47 @@ public class CustomPanoramaManager {
         return view.tiltQuaternion();
     }
 
+    public static void holdSpin() {
+        spinHeld = true;
+        skipNextSpinFrame = false;
+    }
+
+    public static void startSpin() {
+        if (spinHeld) {
+            skipNextSpinFrame = true;
+        }
+        spinHeld = false;
+    }
+
+    public static boolean isSpinHeld() {
+        return spinHeld;
+    }
+
+    public static boolean shouldHoldSpin() {
+        if (spinHeld) {
+            return true;
+        }
+        if (skipNextSpinFrame) {
+            skipNextSpinFrame = false;
+            return true;
+        }
+        return false;
+    }
+
+    public static void beginDisconnect() {
+        disconnectDepth++;
+    }
+
+    public static void endDisconnect() {
+        if (disconnectDepth > 0) {
+            disconnectDepth--;
+        }
+    }
+
+    public static boolean isDisconnecting() {
+        return disconnectDepth > 0;
+    }
+
     static void activateCapture(GpuTexture texture, GpuTextureView textureView, CapturedView view) {
         cancelPendingLoad();
         ensureInitialized();
@@ -220,6 +264,9 @@ public class CustomPanoramaManager {
             discardReadyLoadLocked();
         }
         capturedView = null;
+        spinHeld = false;
+        skipNextSpinFrame = false;
+        disconnectDepth = 0;
         if (customCubeMap != null) {
             customCubeMap.close();
             customCubeMap = null;

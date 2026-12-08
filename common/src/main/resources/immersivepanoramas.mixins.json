@@ -17,6 +17,8 @@
     "client.IrisProgramSourceMixin",
     "client.LevelExtractorMixin",
     "client.PanoramaAccessor",
+    "client.PanoramaMixin",
+    "client.ProgressScreenAccessor",
     "client.ClientPacketListenerMixin"
   ],
   "injectors": {
