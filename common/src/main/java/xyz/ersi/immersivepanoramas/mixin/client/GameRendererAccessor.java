@@ -14,7 +14,7 @@ public interface GameRendererAccessor {
     boolean isRenderBlockOutline();
 
     @Accessor("gameRenderState")
-    GameRenderState getGameRenderState();
+    GameRenderState immersivepanoramas$getGameRenderState();
 
     @Invoker("bobHurt")
     void invokeBobHurt(CameraRenderState cameraState, PoseStack poseStack);

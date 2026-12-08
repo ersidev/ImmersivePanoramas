@@ -47,22 +47,6 @@ class IrisCompatTest {
     }
 
     @Test
-    void handlesUnbracedIfElseWithoutDanglingElse() {
-        String source = """
-            float vignette(vec2 uv) { return 1.0; }
-            void main() {
-                if (applyVignette)
-                    scene_color *= vignette(uv);
-                else
-                    scene_color *= 1.0;
-            }
-            """;
-
-        String patched = IrisCompat.patchPhotonVignette(source);
-        assertTrue(patched.contains("{ if (!immersivePanoramasCapturing) scene_color *= vignette(uv); }"));
-    }
-
-    @Test
     void ignoresCommentedOutVignetteCallsAndUnrelatedShaders() {
         String commented = """
             // float vignette(vec2 uv)

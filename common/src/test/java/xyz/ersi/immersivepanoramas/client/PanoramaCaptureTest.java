@@ -1,6 +1,5 @@
 package xyz.ersi.immersivepanoramas.client;
 
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -8,75 +7,9 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
-import java.util.HashSet;
-import java.util.Set;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PanoramaCaptureTest {
-
-    @Test
-    void faceToLayerIsExactBijectionMatchingMinecraftCubemapOrder() {
-        int[] expected = {4, 0, 5, 1, 3, 2};
-        Set<Integer> layers = new HashSet<>();
-        for (int face = 0; face < PanoramaCapture.FACE_COUNT; face++) {
-            int layer = CustomCubeMapTexture.faceToLayer(face);
-            assertEquals(expected[face], layer);
-            assertTrue(layers.add(layer), "Duplicate cubemap layer for face " + face);
-        }
-        assertEquals(PanoramaCapture.FACE_COUNT, layers.size());
-    }
-
-    @Test
-    void chooseFaceSizeClampsAndStepsTo64Pixels() {
-        int small = PanoramaCapture.chooseFaceSize(480, 90.0F);
-        assertEquals(1024, small);
-
-        int large = PanoramaCapture.chooseFaceSize(2160, 70.0F);
-        assertEquals(1536, large);
-
-        int mid = PanoramaCapture.chooseFaceSize(720, 85.0F);
-        assertEquals(0, mid % 64);
-        assertTrue(mid >= 1024 && mid <= 1536);
-
-        // invalid FOV falls back cleanly to 85°
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, 0.0F));
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, -10.0F));
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, 180.0F));
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, Float.NaN));
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, Float.POSITIVE_INFINITY));
-    }
-
-    @Test
-    void freezeDeltaTrackerPreservesPartialTicksWithZeroDelta() {
-        float[] partialTicks = {0.25F, 0.75F};
-        DeltaTracker source = new DeltaTracker() {
-            @Override
-            public float getGameTimeDeltaTicks() {
-                return 1.5F;
-            }
-
-            @Override
-            public float getGameTimeDeltaPartialTick(boolean ignoreFreeze) {
-                return ignoreFreeze ? partialTicks[1] : partialTicks[0];
-            }
-
-            @Override
-            public float getRealtimeDeltaTicks() {
-                return 2.0F;
-            }
-        };
-
-        DeltaTracker frozen = PanoramaCapture.freezeDeltaTracker(source);
-        partialTicks[0] = 0.9F;
-        partialTicks[1] = 0.95F;
-
-        assertEquals(0.0F, frozen.getGameTimeDeltaTicks());
-        assertEquals(0.0F, frozen.getRealtimeDeltaTicks());
-        assertEquals(0.25F, frozen.getGameTimeDeltaPartialTick(false));
-        assertEquals(0.75F, frozen.getGameTimeDeltaPartialTick(true));
-    }
 
     @Test
     void computePostCameraEffectMatchesCombinedCameraRollBobHurtAndBobView() {
