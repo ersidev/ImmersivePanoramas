@@ -6,22 +6,36 @@ import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureHandle;
 import net.minecraft.resources.Identifier;
 
 import java.nio.ByteBuffer;
 
-public class CustomCubeMapTexture extends AbstractTexture {
+public class CustomCubeMapTexture implements TextureHandle, AutoCloseable {
     // maps captured face indices (0..5: front, right, back, left, up, down) to MC cubemap array layers
     private static final int[] FACE_TO_LAYER = {4, 0, 5, 1, 3, 2};
 
     private final Identifier id;
+    private final GpuSampler sampler;
+    private GpuTexture texture;
+    private GpuTextureView textureView;
 
     public CustomCubeMapTexture(Identifier id) {
         this.id = id;
         this.sampler = RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR);
+    }
+
+    @Override
+    public GpuTextureView textureView() {
+        return this.textureView;
+    }
+
+    @Override
+    public GpuSampler sampler() {
+        return this.sampler;
     }
 
     static int faceToLayer(int face) {
@@ -80,5 +94,21 @@ public class CustomCubeMapTexture extends AbstractTexture {
         this.releaseTextures();
         this.texture = newTexture;
         this.textureView = newView;
+    }
+
+    private void releaseTextures() {
+        if (this.textureView != null) {
+            this.textureView.close();
+            this.textureView = null;
+        }
+        if (this.texture != null) {
+            this.texture.close();
+            this.texture = null;
+        }
+    }
+
+    @Override
+    public void close() {
+        this.releaseTextures();
     }
 }

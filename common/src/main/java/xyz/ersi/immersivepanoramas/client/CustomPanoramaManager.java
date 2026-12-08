@@ -4,6 +4,7 @@ import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.CubeMap;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
@@ -146,7 +147,7 @@ public class CustomPanoramaManager {
 
     public static void registerTextures(TextureManager textureManager) {
         if (customTexture != null) {
-            textureManager.register(CUSTOM_PANORAMA_ID, customTexture);
+            textureManager.registerProvider(CUSTOM_PANORAMA_ID, new ExternalTextureProvider(customTexture, (id, dir) -> {}));
         }
     }
 

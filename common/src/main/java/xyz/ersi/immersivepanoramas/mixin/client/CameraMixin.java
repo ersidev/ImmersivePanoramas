@@ -9,7 +9,6 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
-import org.joml.Matrix4fc;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
@@ -35,7 +34,6 @@ public abstract class CameraMixin {
     @Shadow @Final private Vector3f left;
     @Shadow @Final private Quaternionf rotation;
     @Shadow @Final private Projection projection;
-    @Shadow @Final private Matrix4f cachedViewRotMatrix;
 
     @Shadow private Vec3 position;
     @Shadow private float xRot;
@@ -49,8 +47,7 @@ public abstract class CameraMixin {
     @Shadow private Frustum cullFrustum;
 
     @Shadow public abstract Matrix4f getViewRotationMatrix(Matrix4f dest);
-    @Shadow private Matrix4f createProjectionMatrixForCulling() { throw new AssertionError(); }
-    @Shadow private void prepareCullFrustum(Matrix4fc modelViewMatrix, Matrix4f projectionMatrixForCulling, Vec3 cameraPos) {}
+    @Shadow private Frustum createCullFrustum() { throw new AssertionError(); }
     @Shadow private void setupPerspective(float zNear, float zFar, float fov, float width, float height) {}
 
     // enforce exact position, zero-roll orientation, FOV, frustum, and perspective after all camera mods run
@@ -85,10 +82,10 @@ public abstract class CameraMixin {
         this.detached = false;
         this.fov = view.fov();
 
-        this.prepareCullFrustum(this.getViewRotationMatrix(this.cachedViewRotMatrix), this.createProjectionMatrixForCulling(), this.position);
         float windowWidth = this.minecraft.getWindow().getWidth();
         float windowHeight = this.minecraft.getWindow().getHeight();
         this.setupPerspective(Camera.PROJECTION_Z_NEAR, this.depthFar, this.fov, windowWidth, windowHeight);
+        this.cullFrustum = this.createCullFrustum();
     }
 
     @Inject(method = "extractRenderState", at = @At("TAIL"))

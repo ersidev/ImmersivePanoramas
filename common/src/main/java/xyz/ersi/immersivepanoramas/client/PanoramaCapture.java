@@ -42,7 +42,6 @@ public class PanoramaCapture {
     private static final int FACE_SIZE_STEP = 64;
     static final int FACE_COUNT = 6;
     private static final long READBACK_TIMEOUT = TimeUnit.SECONDS.toNanos(10);
-    private static final Runnable NO_OP = () -> {};
 
     private static boolean isCapturing;
     private static CameraView captureView;
@@ -93,7 +92,7 @@ public class PanoramaCapture {
         boolean hasCamera = !hasRecorded && camera.isInitialized() && !camera.isPanoramicMode();
         Vec3 startPosition = hasRecorded ? lastCameraPos : (hasCamera ? camera.position() : null);
         float yaw = hasRecorded ? lastCameraYaw : (hasCamera ? camera.yRot() : player.getYRot());
-        float pitch = Mth.clamp(hasRecorded ? lastCameraPitch : (hasCamera ? camera.xRot() : player.getXRot()), -90.0F, 90.0F);
+        float pitch = Math.clamp(hasRecorded ? lastCameraPitch : (hasCamera ? camera.xRot() : player.getXRot()), -90.0F, 90.0F);
         float fov = hasRecorded ? lastCameraFov : (hasCamera ? camera.getFov() : 0.0F);
         Quaternionfc liveRotation = hasRecorded ? lastCameraRotation : (hasCamera ? camera.rotation() : null);
 
@@ -161,7 +160,7 @@ public class PanoramaCapture {
         float menuFov = fov > 0.0F && fov < 180.0F ? fov : 85.0F;
         // a 90-degree face needs more pixels when the same view is shown at a narrower FOV
         double pixels = framebufferHeight / Math.tan(Math.toRadians(menuFov) / 2.0);
-        double boundedPixels = Mth.clamp(pixels, CaptureResolution.STANDARD.getFaceSize(), CaptureResolution.HIGH.getFaceSize());
+        double boundedPixels = Math.clamp(pixels, CaptureResolution.STANDARD.getFaceSize(), CaptureResolution.HIGH.getFaceSize());
         return (int) Math.ceil(boundedPixels / FACE_SIZE_STEP) * FACE_SIZE_STEP;
     }
 
@@ -239,7 +238,7 @@ public class PanoramaCapture {
                     new CameraView(position, faceYaw, facePitch, 90.0F),
                     renderedTarget -> {
                         GpuTexture colorTexture = requireRgba8ColorTexture(renderedTarget);
-                        device.createCommandEncoder().copyTextureToBuffer(colorTexture, capture.buffer, faceOffset, NO_OP, 0);
+                        device.createCommandEncoder().copyTextureToBuffer(colorTexture, capture.buffer, faceOffset, 0);
                         faceGrabbed[0] = true;
                     },
                     encoder -> {

@@ -313,8 +313,8 @@ public class ConfigScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
-        super.extractRenderState(graphics, mouseX, mouseY, a);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
 
         graphics.centeredText(this.font, this.title, this.width / 2, this.titleY, 0xFFFFFFFF);
 
@@ -430,7 +430,7 @@ public class ConfigScreen extends Screen {
         }
 
         @Override
-        public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean isHovered, float tickProgress) {
+        public void extractContent(GuiGraphicsExtractor graphics, boolean isHovered) {
             Font font = ConfigScreen.this.font;
             int x = this.getX();
             int y = this.getY();
@@ -455,7 +455,7 @@ public class ConfigScreen extends Screen {
             int cbY = y + (height - boxSize) / 2;
             this.checkbox.setX(cbX);
             this.checkbox.setY(cbY);
-            this.checkbox.extractRenderState(graphics, mouseX, mouseY, tickProgress);
+            this.checkbox.extractRenderState(graphics);
 
             if (this.checkbox.selected()) {
                 boolean isBlock = config.filterMode == ModConfig.FilterMode.BLOCK_LIST;
