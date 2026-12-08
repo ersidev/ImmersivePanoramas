@@ -1,9 +1,11 @@
 package xyz.ersi.immersivepanoramas.mixin.client;
 
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.client.gui.screens.ProgressScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.main.GameConfig;
 import net.minecraft.network.chat.Component;
@@ -84,12 +86,33 @@ public class MinecraftMixin {
             if (watchdog != null) {
                 watchdog.finishingDisconnect();
             }
-            original.call(screen, transferring);
+            CustomPanoramaManager.beginDisconnect();
+            try {
+                original.call(screen, transferring);
+            } finally {
+                CustomPanoramaManager.endDisconnect();
+            }
         } finally {
             PanoramaCapture.clearLiveCamera();
             if (captured) {
                 CustomPanoramaManager.startSpin();
             }
         }
+    }
+
+    @WrapWithCondition(
+        method = "updateScreenAndTick",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;runTick(Z)V")
+    )
+    private boolean renderDisconnectProgressScreen(Minecraft instance, boolean renderLevel) {
+        return !shouldSkipDisconnectFrame(instance.screen);
+    }
+
+    private static boolean shouldSkipDisconnectFrame(Screen screen) {
+        if (!CustomPanoramaManager.isDisconnecting() || !(screen instanceof ProgressScreen progress)) {
+            return false;
+        }
+        ProgressScreenAccessor accessor = (ProgressScreenAccessor) progress;
+        return accessor.getHeader() == null && accessor.getStage() == null;
     }
 }

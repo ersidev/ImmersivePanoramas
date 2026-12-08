@@ -76,6 +76,7 @@ processResources {
         filter { line ->
             int patch = minecraft_version.tokenize('.').last().toInteger()
             if (line.contains('"client.Legacy') && patch >= 5
+                || line.contains('"client.ScreenMixin"') && patch < 5
                 || line.contains('"client.LegacyWorldSelectionScreenMixin"') && patch != 1) {
                 return null
             }

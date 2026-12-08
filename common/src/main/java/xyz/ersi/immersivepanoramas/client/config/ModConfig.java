@@ -2,15 +2,24 @@ package xyz.ersi.immersivepanoramas.client.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import com.google.gson.annotations.SerializedName;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.level.storage.LevelResource;
 import xyz.ersi.immersivepanoramas.client.ModLogger;
 import xyz.ersi.immersivepanoramas.platform.Services;
 
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -18,9 +27,13 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 public class ModConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -105,7 +118,14 @@ public class ModConfig {
         }
 
         try (Reader reader = Files.newBufferedReader(path)) {
-            ModConfig loaded = GSON.fromJson(reader, ModConfig.class);
+            JsonElement root = JsonParser.parseReader(reader);
+            if (root == null || !root.isJsonObject()) {
+                ModLogger.error("ImmersivePanoramas config file {} was empty or invalid; keeping defaults in memory", path);
+                backupBrokenConfig(path);
+                return;
+            }
+            JsonObject jsonObject = root.getAsJsonObject();
+            ModConfig loaded = GSON.fromJson(jsonObject, ModConfig.class);
             if (loaded != null) {
                 this.enabled = loaded.enabled;
                 this.alignPlayerRotation = loaded.alignPlayerRotation;
@@ -115,6 +135,10 @@ public class ModConfig {
                 this.filterMode = loaded.filterMode != null ? loaded.filterMode : FilterMode.BLOCK_LIST;
                 this.filteredWorlds = loaded.filteredWorlds != null ? loaded.filteredWorlds : new LinkedHashSet<>();
                 this.filteredServers = loaded.filteredServers != null ? loaded.filteredServers : new LinkedHashSet<>();
+                if (!jsonObject.has("filteredServers")) {
+                    migrateLegacyFilters();
+                    save();
+                }
                 return;
             }
             ModLogger.error("ImmersivePanoramas config file {} was empty or invalid; keeping defaults in memory", path);
@@ -149,6 +173,253 @@ public class ModConfig {
         } catch (IOException ignored) {
             // keep directory if non-empty
         }
+    }
+
+    private void migrateLegacyFilters() {
+        if (this.filteredWorlds.isEmpty()) {
+            return;
+        }
+
+        Path gameDir = Services.PLATFORM.getGameDir();
+        Set<String> exactWorlds = new HashSet<>();
+        Map<String, String> knownWorlds = loadKnownWorldFolders(gameDir, exactWorlds);
+        Set<String> knownServers = loadKnownServerIdentifiers(gameDir);
+
+        Set<String> migratedWorlds = new LinkedHashSet<>();
+        for (String entry : this.filteredWorlds) {
+            if (entry == null || entry.isEmpty()) {
+                continue;
+            }
+            String trimmed = entry.trim();
+            String lowerEntry = entry.toLowerCase(Locale.ROOT);
+            String lowerTrimmed = trimmed.toLowerCase(Locale.ROOT);
+
+            String matchedWorld = knownWorlds.get(lowerEntry);
+            boolean isKnownWorld = matchedWorld != null;
+            boolean isKnownServer = !trimmed.isEmpty() && knownServers.contains(lowerTrimmed);
+            String resolvedWorld = exactWorlds.contains(entry) ? entry : matchedWorld;
+
+            if (isKnownWorld && isKnownServer) {
+                migratedWorlds.add(resolvedWorld);
+                setServerFiltered(trimmed, true);
+            } else if (isKnownServer) {
+                setServerFiltered(trimmed, true);
+            } else if (isKnownWorld) {
+                migratedWorlds.add(resolvedWorld);
+            } else if (!trimmed.isEmpty() && looksLikeServerAddress(trimmed)) {
+                setServerFiltered(trimmed, true);
+            } else {
+                migratedWorlds.add(entry);
+            }
+        }
+        this.filteredWorlds = migratedWorlds;
+    }
+
+    private static Map<String, String> loadKnownWorldFolders(Path gameDir, Set<String> exactWorlds) {
+        Map<String, String> worlds = new HashMap<>();
+        if (gameDir == null) {
+            return worlds;
+        }
+        Path savesDir = gameDir.resolve("saves");
+        if (!Files.isDirectory(savesDir)) {
+            return worlds;
+        }
+        try (Stream<Path> stream = Files.list(savesDir)) {
+            stream.filter(Files::isDirectory).forEach(dir -> {
+                Path fileName = dir.getFileName();
+                if (fileName != null) {
+                    String name = fileName.toString();
+                    exactWorlds.add(name);
+                    worlds.putIfAbsent(name.toLowerCase(Locale.ROOT), name);
+                }
+            });
+        } catch (IOException e) {
+            ModLogger.warn("Failed to scan saves directory during legacy config migration", e);
+        }
+        return worlds;
+    }
+
+    private static Set<String> loadKnownServerIdentifiers(Path gameDir) {
+        Set<String> servers = new HashSet<>();
+        if (gameDir == null) {
+            return servers;
+        }
+        Path serversDat = gameDir.resolve("servers.dat");
+        if (!Files.isRegularFile(serversDat)) {
+            return servers;
+        }
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(serversDat)))) {
+            CompoundTag root = NbtIo.read(in);
+            if (root == null) {
+                return servers;
+            }
+            ListTag list = root.getList("servers", Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag serverTag = list.getCompound(i);
+                String ip = serverTag.getString("ip").trim();
+                if (!ip.isEmpty()) {
+                    servers.add(ip.toLowerCase(Locale.ROOT));
+                }
+                String name = serverTag.getString("name").trim();
+                if (!name.isEmpty()) {
+                    servers.add(name.toLowerCase(Locale.ROOT));
+                }
+            }
+        } catch (Exception e) {
+            ModLogger.warn("Failed to read servers.dat during legacy config migration", e);
+        }
+        return servers;
+    }
+
+    static boolean looksLikeServerAddress(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isWhitespace(value.charAt(i))) {
+                return false;
+            }
+        }
+
+        // bracketed ipv6 with optional port
+        if (value.startsWith("[")) {
+            int closeBracket = value.indexOf(']');
+            if (closeBracket <= 1) {
+                return false;
+            }
+            String ipv6 = value.substring(1, closeBracket);
+            if (!isIpv6Literal(ipv6)) {
+                return false;
+            }
+            if (closeBracket == value.length() - 1) {
+                return true;
+            }
+            return value.charAt(closeBracket + 1) == ':' && isValidPort(value.substring(closeBracket + 2));
+        }
+
+        // bare ipv6 contains multiple colons
+        int firstColon = value.indexOf(':');
+        int lastColon = value.lastIndexOf(':');
+        if (firstColon != lastColon) {
+            return isIpv6Literal(value);
+        }
+
+        String host = value;
+        boolean hasPort = false;
+        if (firstColon >= 0) {
+            host = value.substring(0, firstColon);
+            String portPart = value.substring(firstColon + 1);
+            if (!isValidPort(portPart)) {
+                return false;
+            }
+            hasPort = true;
+        }
+
+        if (host.isEmpty()) {
+            return false;
+        }
+        if (host.equalsIgnoreCase("localhost")) {
+            return true;
+        }
+        if (isIpv4Literal(host)) {
+            return true;
+        }
+        if (hasPort) {
+            return isValidHostname(host, false);
+        }
+        return isValidHostname(host, true);
+    }
+
+    private static boolean isValidPort(String port) {
+        if (port.isEmpty() || port.length() > 5) {
+            return false;
+        }
+        int parsed = 0;
+        for (int i = 0; i < port.length(); i++) {
+            char c = port.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+            parsed = parsed * 10 + (c - '0');
+        }
+        return parsed >= 1 && parsed <= 65535;
+    }
+
+    private static boolean isIpv4Literal(String host) {
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > 3) {
+                return false;
+            }
+            int octet = 0;
+            for (int i = 0; i < part.length(); i++) {
+                char c = part.charAt(i);
+                if (c < '0' || c > '9') {
+                    return false;
+                }
+                octet = octet * 10 + (c - '0');
+            }
+            if (octet > 255) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isIpv6Literal(String host) {
+        if (host.isEmpty() || !host.contains(":")) {
+            return false;
+        }
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex && c != ':' && c != '.') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isValidHostname(String host, boolean requirePublicTld) {
+        if (host.length() > 253) {
+            return false;
+        }
+        String[] labels = host.split("\\.", -1);
+        if (requirePublicTld && labels.length < 2) {
+            return false;
+        }
+        for (String label : labels) {
+            if (label.isEmpty() || label.length() > 63 || label.startsWith("-") || label.endsWith("-")) {
+                return false;
+            }
+            for (int i = 0; i < label.length(); i++) {
+                char c = label.charAt(i);
+                boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-';
+                if (!ok) {
+                    return false;
+                }
+            }
+        }
+        if (!requirePublicTld) {
+            return true;
+        }
+        String tld = labels[labels.length - 1];
+        if (tld.toLowerCase(Locale.ROOT).startsWith("xn--") && tld.length() > 4) {
+            return true;
+        }
+        if (tld.length() < 2) {
+            return false;
+        }
+        for (int i = 0; i < tld.length(); i++) {
+            char c = tld.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void backupBrokenConfig(Path path) {

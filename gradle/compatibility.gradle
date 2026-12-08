@@ -2,6 +2,7 @@
 ext.minecraftSource = { String path, String source ->
     int patch = minecraft_version.tokenize('.').last().toInteger()
     if (patch >= 5 && path.tokenize('/').last().startsWith('Legacy')
+        || patch < 5 && path.tokenize('/').last() == 'ScreenMixin.java'
         || patch != 1 && path.endsWith('LegacyWorldSelectionScreenMixin.java')) {
         return null
     }

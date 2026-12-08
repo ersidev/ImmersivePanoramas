@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.GenericDirtMessageScreen;
+import net.minecraft.client.gui.screens.ProgressScreen;
 import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractCommandBlockEditScreen;
@@ -89,6 +90,8 @@ public final class LegacyMenuBackground {
 
     private static boolean usesPanoramaBackground(Minecraft client, Screen screen) {
         return client.level == null
+            || CustomPanoramaManager.isDisconnecting()
+            || screen instanceof ProgressScreen
             || screen instanceof ReceivingLevelScreen
             || screen instanceof GenericDirtMessageScreen;
     }
@@ -125,6 +128,8 @@ public final class LegacyMenuBackground {
                 }
                 panorama = fallbackPanorama;
             }
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.depthFunc(GL11C.GL_LEQUAL);
             panorama.render(client.getDeltaFrameTime(), 1.0F);
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();

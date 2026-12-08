@@ -27,6 +27,8 @@
     "client.LegacyCreateWorldScreenMixin",
     "client.LegacyWorldSelectionScreenMixin",
     "client.LegacyClientPacketListenerMixin",
+    "client.ScreenMixin",
+    "client.ProgressScreenAccessor",
     "client.ClientPacketListenerMixin"
   ],
   "injectors": {

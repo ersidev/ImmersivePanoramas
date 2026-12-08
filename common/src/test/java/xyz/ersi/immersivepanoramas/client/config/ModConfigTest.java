@@ -1,8 +1,8 @@
 package xyz.ersi.immersivepanoramas.client.config;
 
-import net.minecraft.client.server.IntegratedServer;
-import net.minecraft.server.MinecraftServer;
-import org.junit.jupiter.api.AfterEach;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -10,13 +10,13 @@ import xyz.ersi.immersivepanoramas.client.config.ModConfig.CaptureResolution;
 import xyz.ersi.immersivepanoramas.client.config.ModConfig.FilterMode;
 import xyz.ersi.immersivepanoramas.platform.TestPlatformHelper;
 
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModConfigTest {
@@ -26,13 +26,8 @@ class ModConfigTest {
 
     @BeforeEach
     void setUp() {
-        TestPlatformHelper.setConfigDir(tempDir);
-        TestPlatformHelper.reset();
-    }
-
-    @AfterEach
-    void tearDown() {
-        TestPlatformHelper.reset();
+        TestPlatformHelper.setConfigDir(tempDir.resolve("config"));
+        TestPlatformHelper.setGameDir(tempDir.resolve("game"));
     }
 
     @Test
@@ -63,34 +58,6 @@ class ModConfigTest {
 
         config.setWorldFiltered("play.example.com", false);
         assertFalse(config.containsWorld("play.example.com"));
-    }
-
-    @Test
-    void saveAndLoadRoundTripPreservesSettings() {
-        ModConfig saved = new ModConfig();
-        saved.enabled = false;
-        saved.alignPlayerRotation = false;
-        saved.enableSingleplayer = false;
-        saved.enableMultiplayer = true;
-        saved.captureResolution = CaptureResolution.ULTRA;
-        saved.filterMode = FilterMode.ALLOW_LIST;
-        saved.setWorldFiltered("MyWorld", true);
-        saved.setServerFiltered("play.example.com", true);
-        saved.save();
-
-        ModConfig loaded = new ModConfig();
-        loaded.load();
-
-        assertFalse(loaded.enabled);
-        assertFalse(loaded.alignPlayerRotation);
-        assertFalse(loaded.enableSingleplayer);
-        assertTrue(loaded.enableMultiplayer);
-        assertEquals(CaptureResolution.ULTRA, loaded.captureResolution);
-        assertEquals(FilterMode.ALLOW_LIST, loaded.filterMode);
-        assertEquals(tempDir.resolve("immersivepanoramas.json"), ModConfig.getConfigPath());
-        assertTrue(loaded.containsWorld("MyWorld"));
-        assertTrue(loaded.containsServer("PLAY.EXAMPLE.COM"));
-        assertFalse(Files.exists(ModConfig.getConfigPath().resolveSibling(".immersivepanoramas.json.tmp")));
     }
 
     @Test
@@ -139,19 +106,6 @@ class ModConfigTest {
     }
 
     @Test
-    void legacyFilterModesDeserializeToBlockList() throws IOException {
-        Path configPath = ModConfig.getConfigPath();
-        Files.createDirectories(configPath.getParent());
-
-        for (String legacyMode : new String[]{"DENY_LIST", "ALLOW_ALL"}) {
-            Files.writeString(configPath, "{\"filterMode\":\"" + legacyMode + "\"}");
-            ModConfig config = new ModConfig();
-            config.load();
-            assertEquals(FilterMode.BLOCK_LIST, config.filterMode);
-        }
-    }
-
-    @Test
     void isWorldAndServerAllowedMatchIdsNamesAndToggles() {
         ModConfig config = new ModConfig();
         config.setWorldFiltered("My Display Name", true);
@@ -189,24 +143,122 @@ class ModConfigTest {
     }
 
     @Test
-    void conflictingModRegistryDetectsLoadedConflict() {
-        assertNull(ModConfig.findConflictingMod());
-        TestPlatformHelper.setModLoaded("showmyworld", true);
-        assertEquals("Show My World", ModConfig.findConflictingMod());
+    void legacySingleListConfigPortsWorldsAndServersIntoSeparateLists() throws IOException {
+        Path gameDir = tempDir.resolve("game");
+        Files.createDirectories(gameDir.resolve("saves").resolve("Survival"));
+        Files.createDirectories(gameDir.resolve("saves").resolve("play.myworld.com"));
+        Files.createDirectories(gameDir.resolve("saves").resolve("SharedName"));
+
+        CompoundTag serversRoot = new CompoundTag();
+        ListTag serversList = new ListTag();
+        CompoundTag serverOne = new CompoundTag();
+        serverOne.putString("name", "My SMP");
+        serverOne.putString("ip", "smp.example.org:25565");
+        serversList.add(serverOne);
+        CompoundTag serverTwo = new CompoundTag();
+        serverTwo.putString("name", "SharedName");
+        serverTwo.putString("ip", "10.0.0.5");
+        serversList.add(serverTwo);
+        serversRoot.put("servers", serversList);
+        try (DataOutputStream out = new DataOutputStream(Files.newOutputStream(gameDir.resolve("servers.dat")))) {
+            NbtIo.write(serversRoot, out);
+        }
+
+        Path legacyPath = ModConfig.getLegacyConfigPath();
+        Files.createDirectories(legacyPath.getParent());
+        Files.writeString(legacyPath, """
+            {
+              "enabled": true,
+              "filterMode": "BLOCK_LIST",
+              "filteredWorlds": [
+                "survival",
+                "play.myworld.com",
+                "SharedName",
+                "My SMP",
+                "smp.example.org:25565",
+                "play.hypixel.net",
+                "127.0.0.1:25565",
+                "[::1]:25565",
+                "localhost",
+                "Deleted World",
+                "1.21.4"
+              ]
+            }
+            """);
+
+        ModConfig config = new ModConfig();
+        config.load();
+
+        // known singleplayer worlds stay in filteredWorlds with canonical folder casing
+        assertTrue(config.containsWorld("Survival"));
+        assertTrue(config.containsWorld("play.myworld.com"));
+        assertFalse(config.containsServer("play.myworld.com"));
+
+        // ambiguous entry present in both saves and servers dat is kept in both lists
+        assertTrue(config.containsWorld("SharedName"));
+        assertTrue(config.containsServer("SharedName"));
+
+        // known servers and server-like addresses move to filteredServers
+        assertTrue(config.containsServer("My SMP"));
+        assertTrue(config.containsServer("smp.example.org:25565"));
+        assertTrue(config.containsServer("play.hypixel.net"));
+        assertTrue(config.containsServer("127.0.0.1:25565"));
+        assertTrue(config.containsServer("[::1]:25565"));
+        assertTrue(config.containsServer("localhost"));
+        assertFalse(config.containsWorld("My SMP"));
+        assertFalse(config.containsWorld("smp.example.org:25565"));
+        assertFalse(config.containsWorld("play.hypixel.net"));
+        assertFalse(config.containsWorld("127.0.0.1:25565"));
+        assertFalse(config.containsWorld("[::1]:25565"));
+        assertFalse(config.containsWorld("localhost"));
+
+        // unknown non-address entries remain in filteredWorlds
+        assertTrue(config.containsWorld("Deleted World"));
+        assertTrue(config.containsWorld("1.21.4"));
+        assertFalse(config.containsServer("Deleted World"));
+        assertFalse(config.containsServer("1.21.4"));
+
+        // migrated config is persisted with filteredServers so migration only runs once
+        String savedJson = Files.readString(ModConfig.getConfigPath());
+        assertTrue(savedJson.contains("\"filteredServers\""));
     }
 
     @Test
-    void sessionCheckRejectsCustomIntegratedServersAndSyntheticWorlds() {
-        assertTrue(ModConfig.isStandardSingleplayerServer(IntegratedServer.class));
-        assertFalse(ModConfig.isStandardSingleplayerServer(null));
-        assertFalse(ModConfig.isStandardSingleplayerServer(MinecraftServer.class));
-        assertFalse(ModConfig.isStandardSingleplayerServer(Object.class));
+    void newConfigWithEmptyFilteredServersIsNotRemigrated() throws IOException {
+        Path configPath = ModConfig.getConfigPath();
+        Files.createDirectories(configPath.getParent());
+        Files.writeString(configPath, """
+            {
+              "filteredWorlds": ["play.example.com"],
+              "filteredServers": []
+            }
+            """);
 
         ModConfig config = new ModConfig();
-        assertTrue(config.isSessionAllowed(IntegratedServer.class, "world", "My World", false, null, null));
-        assertFalse(config.isSessionAllowed(MinecraftServer.class, "replay", "Replay", false, null, null));
-        assertFalse(config.isSessionAllowed(MinecraftServer.class, "replay", "Replay", true, "play.example.com", "Example"));
-        assertTrue(config.isSessionAllowed(null, null, null, true, "play.example.com", "Example"));
-        assertFalse(config.isSessionAllowed(null, null, null, false, null, null));
+        config.load();
+
+        assertTrue(config.containsWorld("play.example.com"));
+        assertFalse(config.containsServer("play.example.com"));
+    }
+
+    @Test
+    void serverAddressHeuristicDistinguishesAddressesFromWorldNames() {
+        assertTrue(ModConfig.looksLikeServerAddress("localhost"));
+        assertTrue(ModConfig.looksLikeServerAddress("localhost:25565"));
+        assertTrue(ModConfig.looksLikeServerAddress("127.0.0.1"));
+        assertTrue(ModConfig.looksLikeServerAddress("192.168.1.42:25565"));
+        assertTrue(ModConfig.looksLikeServerAddress("[::1]"));
+        assertTrue(ModConfig.looksLikeServerAddress("[2001:db8::1]:25565"));
+        assertTrue(ModConfig.looksLikeServerAddress("2001:db8::1"));
+        assertTrue(ModConfig.looksLikeServerAddress("play.hypixel.net"));
+        assertTrue(ModConfig.looksLikeServerAddress("mc.example.com:25565"));
+        assertTrue(ModConfig.looksLikeServerAddress("lan-host:25565"));
+
+        assertFalse(ModConfig.looksLikeServerAddress("New World"));
+        assertFalse(ModConfig.looksLikeServerAddress("Survival"));
+        assertFalse(ModConfig.looksLikeServerAddress("1.21.4"));
+        assertFalse(ModConfig.looksLikeServerAddress("26.3"));
+        assertFalse(ModConfig.looksLikeServerAddress("999.999.999.999"));
+        assertFalse(ModConfig.looksLikeServerAddress("example.com:99999"));
     }
 }

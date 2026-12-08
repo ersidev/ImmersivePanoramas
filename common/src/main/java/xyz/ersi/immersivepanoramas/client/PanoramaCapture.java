@@ -15,6 +15,8 @@ import org.joml.Matrix4fc;
 import org.joml.Quaternionf;
 import org.joml.Quaternionfc;
 import org.joml.Vector3f;
+import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL32C;
 import org.lwjgl.system.MemoryUtil;
@@ -186,9 +188,9 @@ public class PanoramaCapture {
 
             boolean resizedForCapture = windowWidth != faceSize || windowHeight != faceSize
                 || targetWidth != faceSize || targetHeight != faceSize;
-            if (shadersActive || resizedForCapture) {
-                // shaders turn away to reject stale temporal history; after a resize, other mods may also lazily reallocate targets on the first frame
-                float warmupYaw = shadersActive ? Mth.wrapDegrees(yaw - 90.0F) : Mth.wrapDegrees(yaw);
+            // shaders run two orthogonal warmups so cleared buffers and temporal history flush before face 0
+            // without shaders a single warmup handles mods that lazily reallocate targets on the first resized frame
+            for (float warmupYaw : warmupYaws(yaw, shadersActive, resizedForCapture)) {
                 position = renderCaptureFrame(client, partialTick, new CameraView(position, warmupYaw, 0.0F, 90.0F), null);
             }
 
@@ -255,14 +257,35 @@ public class PanoramaCapture {
                 if (resized) {
                     client.getWindow().setWidth(windowWidth);
                     client.getWindow().setHeight(windowHeight);
+                    // shader post-processing and per-buffer blend overrides can desync glstatemanager from real gl state
+                    RenderSystem.depthMask(true);
+                    GL11C.glDepthMask(true);
+                    RenderSystem.colorMask(true, true, true, true);
+                    GL11C.glColorMask(true, true, true, true);
                     if (targetWidth > 0 && targetHeight > 0) {
                         target.resize(targetWidth, targetHeight, Minecraft.ON_OSX);
                         client.gameRenderer.resize(targetWidth, targetHeight);
                     }
                     target.bindWrite(true);
+                    RenderSystem.disableBlend();
+                    GL11C.glDisable(GL11C.GL_BLEND);
+                    RenderSystem.defaultBlendFunc();
+                    GL14C.glBlendFuncSeparate(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA, GL11C.GL_ONE, GL11C.GL_ZERO);
+                    RenderSystem.depthFunc(GL11C.GL_LEQUAL);
+                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
                 }
             }
         }
+    }
+
+    static float[] warmupYaws(float yaw, boolean shadersActive, boolean resizedForCapture) {
+        if (shadersActive) {
+            return new float[] { Mth.wrapDegrees(yaw + 180.0F), Mth.wrapDegrees(yaw - 90.0F) };
+        }
+        if (resizedForCapture) {
+            return new float[] { Mth.wrapDegrees(yaw) };
+        }
+        return new float[0];
     }
 
     private static Vec3 renderCaptureFrame(

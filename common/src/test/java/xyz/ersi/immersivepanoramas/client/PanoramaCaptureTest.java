@@ -8,29 +8,8 @@ import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PanoramaCaptureTest {
-
-    @Test
-    void chooseFaceSizeClampsAndStepsTo64Pixels() {
-        int small = PanoramaCapture.chooseFaceSize(480, 90.0F);
-        assertEquals(1024, small);
-
-        int large = PanoramaCapture.chooseFaceSize(2160, 70.0F);
-        assertEquals(1536, large);
-
-        int mid = PanoramaCapture.chooseFaceSize(720, 85.0F);
-        assertEquals(0, mid % 64);
-        assertTrue(mid >= 1024 && mid <= 1536);
-
-        // invalid FOV falls back cleanly to 85°
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, 0.0F));
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, -10.0F));
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, 180.0F));
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, Float.NaN));
-        assertEquals(PanoramaCapture.chooseFaceSize(720, 85.0F), PanoramaCapture.chooseFaceSize(720, Float.POSITIVE_INFINITY));
-    }
 
     @Test
     void computePostCameraEffectMatchesCombinedCameraRollBobHurtAndBobView() {

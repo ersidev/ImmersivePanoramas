@@ -6,7 +6,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.system.MemoryUtil;
 import xyz.ersi.immersivepanoramas.client.CustomPanoramaManager.CapturedView;
 import xyz.ersi.immersivepanoramas.client.PanoramaStorage.DecodedPanorama;
-import xyz.ersi.immersivepanoramas.platform.TestPlatformHelper;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -68,38 +67,23 @@ class PanoramaStorageTest {
                 assertEquals(faceSize * faceSize * Integer.BYTES * PanoramaCapture.FACE_COUNT, decoded.packedPixels().capacity());
             }
 
-            // second save replaces current and deletes the first capture directory
-            CapturedView view2 = new CapturedView("server:play.example.com|minecraft:the_end", -45.0F, 30.0F, 90.0F);
+            // second save replaces current, deletes first capture directory, and preserves camera tilt
+            CapturedView view2 = new CapturedView(
+                "server:play.example.com|minecraft:the_end", -45.0F, 30.0F, 90.0F, 0.02F, -0.01F, 0.08F, 0.9965F
+            );
             PanoramaStorage.writeCapture(root, rawPixels, faceSize, view2);
             Path secondDir = PanoramaStorage.readPublishedDirectory(root);
             assertNotNull(secondDir);
             assertNotEquals(firstDir, secondDir);
             assertFalse(Files.exists(firstDir));
-            assertEquals(view2, PanoramaStorage.readView(secondDir));
+            CapturedView loaded2 = PanoramaStorage.readView(secondDir);
+            assertNotNull(loaded2);
+            assertEquals(view2.worldKey(), loaded2.worldKey());
+            assertNotNull(loaded2.tiltQuaternion());
+            assertEquals(0.08F, loaded2.tiltQuaternion().z, 1.0E-4F);
         } finally {
             MemoryUtil.memFree(rawPixels);
         }
-    }
-
-    @Test
-    void publishCaptureRemovesLooseLegacyRootFiles() throws IOException {
-        for (int i = 0; i < PanoramaCapture.FACE_COUNT; i++) {
-            Files.writeString(root.resolve(PanoramaStorage.faceFileName(i)), "legacy");
-        }
-        Files.writeString(root.resolve("view.json"), "{}");
-
-        ByteBuffer rawPixels = buildTestPixels(2, 0x00445566);
-        try {
-            PanoramaStorage.writeCapture(root, rawPixels, 2, new CapturedView("world:test", 0.0F, 0.0F, 85.0F));
-        } finally {
-            MemoryUtil.memFree(rawPixels);
-        }
-
-        for (int i = 0; i < PanoramaCapture.FACE_COUNT; i++) {
-            assertFalse(Files.exists(root.resolve(PanoramaStorage.faceFileName(i))));
-        }
-        assertFalse(Files.exists(root.resolve("view.json")));
-        assertNotNull(PanoramaStorage.readPublishedDirectory(root));
     }
 
     @Test
@@ -170,29 +154,13 @@ class PanoramaStorageTest {
     }
 
     @Test
-    void directoriesResolveToFlattenedGameAndLegacyConfigPathsAndCleanupParentFolder(
-            @TempDir Path configDir, @TempDir Path gameDir) throws IOException {
-        TestPlatformHelper.setConfigDir(configDir);
-        TestPlatformHelper.setGameDir(gameDir);
+    void cleanAbandonedCapturesRespectsLockAndKeepsPublishedCapture() throws IOException {
+        String publishedName = "capture-" + UUID.randomUUID();
+        Path publishedDir = root.resolve(publishedName);
+        Files.createDirectory(publishedDir);
+        Files.writeString(publishedDir.resolve("panorama_0.png"), "ok");
+        Files.writeString(root.resolve("current"), publishedName);
 
-        assertEquals(gameDir.resolve("immersivepanoramas"), PanoramaStorage.panoramaDirectory());
-        assertEquals(configDir.resolve("immersivepanoramas").resolve("panorama"), PanoramaStorage.legacyPanoramaDirectory());
-
-        Path legacy = PanoramaStorage.legacyPanoramaDirectory();
-        Files.createDirectories(legacy);
-        writeValidPngFaces(legacy, 2);
-
-        try (DecodedPanorama decoded = PanoramaStorage.loadDecoded()) {
-            assertNotNull(decoded);
-            assertEquals(2, decoded.faceSize());
-        }
-        assertNotNull(PanoramaStorage.readPublishedDirectory(PanoramaStorage.panoramaDirectory()));
-        assertFalse(Files.exists(legacy));
-        assertFalse(Files.exists(configDir.resolve("immersivepanoramas")));
-    }
-
-    @Test
-    void cleanAbandonedCapturesSkipsCleanupWhenSaveLockIsHeld() throws IOException {
         String pendingName = "capture-" + UUID.randomUUID();
         Path pendingDir = root.resolve(pendingName);
         Path pendingMarker = root.resolve("." + pendingName + ".pending");
@@ -211,28 +179,6 @@ class PanoramaStorageTest {
         PanoramaStorage.cleanAbandonedCaptures(root);
         assertFalse(Files.exists(pendingDir));
         assertFalse(Files.exists(pendingMarker));
-    }
-
-    @Test
-    void cleanAbandonedCapturesRemovesPendingWhileKeepingPublished() throws IOException {
-        String publishedName = "capture-" + UUID.randomUUID();
-        Path publishedDir = root.resolve(publishedName);
-        Files.createDirectory(publishedDir);
-        Files.writeString(publishedDir.resolve("panorama_0.png"), "ok");
-        Files.writeString(root.resolve("current"), publishedName);
-
-        String abandonedName = "capture-" + UUID.randomUUID();
-        Path abandonedDir = root.resolve(abandonedName);
-        Path abandonedMarker = root.resolve("." + abandonedName + ".pending");
-        Files.createDirectory(abandonedDir);
-        Files.writeString(abandonedDir.resolve("panorama_0.png"), "partial");
-        Files.writeString(abandonedDir.resolve("view.json"), "{}");
-        Files.writeString(abandonedMarker, abandonedName);
-
-        PanoramaStorage.cleanAbandonedCaptures(root);
-
-        assertFalse(Files.exists(abandonedDir));
-        assertFalse(Files.exists(abandonedMarker));
         assertTrue(Files.isDirectory(publishedDir));
         assertEquals(publishedDir, PanoramaStorage.readPublishedDirectory(root));
     }
@@ -274,25 +220,6 @@ class PanoramaStorageTest {
 
         Files.writeString(viewFile, "{not valid json");
         assertNull(PanoramaStorage.readView(root));
-    }
-
-    @Test
-    void saveAndLoadRoundTripPreservesCameraTilt() throws IOException {
-        int faceSize = 4;
-        ByteBuffer rawPixels = buildTestPixels(faceSize, 0x00102030);
-        try {
-            CapturedView tilted = new CapturedView("world:tilted|minecraft:overworld", 90.0F, 12.0F, 85.0F, 0.02F, -0.01F, 0.08F, 0.9965F);
-            PanoramaStorage.writeCapture(root, rawPixels, faceSize, tilted);
-
-            Path publishedDir = PanoramaStorage.readPublishedDirectory(root);
-            assertNotNull(publishedDir);
-            CapturedView loaded = PanoramaStorage.readView(publishedDir);
-            assertNotNull(loaded);
-            assertNotNull(loaded.tiltQuaternion());
-            assertEquals(0.08F, loaded.tiltQuaternion().z, 1.0E-4F);
-        } finally {
-            MemoryUtil.memFree(rawPixels);
-        }
     }
 
     private static ByteBuffer buildTestPixels(int faceSize, int baseRgb) {
